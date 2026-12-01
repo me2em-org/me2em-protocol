@@ -113,10 +113,10 @@ describe('Export/import — byte-exact sneakernet (D47/Р8)', () => {
     const noFinalLf = bytes.slice(0, -1);
     expect(importJournal(noFinalLf)).toEqual(events);
 
-    const crlf = new TextEncoder().encode(new TextDecoder().decode(bytes).replace('\n', '\r\n'));
+    const crlf = new TextEncoder().encode(new TextDecoder().decode(bytes).replace(/\n/g, '\r\n'));
     expect(() => importJournal(crlf)).toThrow(PactError);
 
-    const blank = new TextEncoder().encode(new TextDecoder().decode(bytes).replace('\n', '\n\n'));
+    const blank = new TextEncoder().encode(new TextDecoder().decode(bytes).replace(/\n/g, '\n\n'));
     expect(() => importJournal(blank)).toThrow(PactError);
 
     const padded = new TextEncoder().encode(' ' + new TextDecoder().decode(bytes));
