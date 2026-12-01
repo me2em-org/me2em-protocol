@@ -300,15 +300,15 @@ const settle = readSettlement(res);
 
 | Package | Status | Description |
 |---------|--------|-------------|
-| [`@me2em/core`](./packages/core) | 🔐 **rc (v1.0.0-rc.7)** | Core primitives: `Identity`, `Handle`, `SubHandle`, `Session`, `Attestation` + payment-layer contracts (`PaymentRequest`, adapters, CAIP-2 registry, x402 v2 wire types) |
+| [`@me2em/core`](./packages/core) | 🔐 **rc (v1.0.0-rc.10)** | Core primitives: `Identity`, `Handle`, `SubHandle`, `Session`, `Attestation` + payment-layer contracts (`PaymentRequest`, adapters, CAIP-2 registry, x402 v2 wire types) |
 | [`@me2em/crypto`](./packages/crypto) | 🔐 **rc (v1.1.0-rc.2)** | Protocol crypto: canonical X3DH, E2EE channels with epoch rotation, envelopes, Argon2id, SLIP-0010 ed25519 derivation |
-| [`@me2em/react`](./packages/react) | 🔐 **rc (v1.0.0-rc.4)** | React bindings: identity lifecycle hooks, seed phrase UX components, session management, encrypted context cache |
+| [`@me2em/react`](./packages/react) | 🔐 **rc (v1.0.0-rc.5)** | React bindings: identity lifecycle hooks, seed phrase UX components, session management, encrypted context cache |
 | [`@me2em/x402`](./packages/x402) | 🔐 **rc (v1.0.0-rc.1)** | x402 v2 payment transport: base64 header codec, payment-aware `fetch` client, server helpers, `extra.me2em`, facilitator contract |
 | [`@me2em/solana`](./packages/solana) | 🔐 **rc (v1.1.0-rc.1)** | Solana chain adapter: SLIP-0010 wallet tree, wallet/payment adapters, on-chain verification, `pay`, x402 `PaymentSigner` |
+| [`@me2em/pact`](./packages/pact) | 🔐 **rc (v1.0.0-rc.4)** | Pacts — the horizontal trust primitive: deterministic pact keys (HKDF), append-only Pact Journal (11 event types), 2-party co-sign assembly, incremental verification, `rosterDigest` for the transparency feed |
 | `@me2em/facilitator` | 🚧 Planned | Self-hosted x402 facilitator (verify/settle); `FacilitatorClient` is contract-only in `@me2em/x402` |
 | `@me2em/messenger` | 🚧 Planned (0.9) | Vertical: E2EE chats, groups with epoch key rotation |
 | `@me2em/iot` | 💤 Deferred | Vertical: managed attested devices (EV, drones) |
-| `@me2em/server` | 🚧 Planned | Reference NestJS backend: verification middleware, revocation store |
 
 ### `@me2em/core` — Current Features
 
@@ -322,6 +322,7 @@ const settle = readSettlement(res);
 | `RevocationChecker` | ✅ | Optional interface — covers session **and** attestation `jti` |
 | `derivePassword` | ✅ | Deterministic password derivation |
 | `deriveChannelKey` | ✅ | Symmetric key for encrypted channels |
+| `deriveResourceKey` | ✅ | Access-state key per resource — unlock/revocation/re-grant (epoch × revision, `revision: 0` = locked, since rc.9) |
 | `deriveSharedSecret` | ✅ | X25519 ECDH with peer-key binding (UKS-safe, `p2p-channel/v2`) |
 | BIP39 utilities | ✅ | 12/24-word mnemonic + passphrase ("25th word") support |
 | **Payment contracts** | ✅ | `PaymentRequest`/`PaymentResult` (12 failure reasons, fail-closed), `WalletDescriptor`, `Me2emExtra` |
@@ -551,10 +552,12 @@ We welcome contributions! Please read:
 | **Shipped** | `@me2em/crypto` 0.1 alpha — X3DH, E2EE channels, envelopes, Argon2id guard rails |
 | **Shipped** | [me2em.com](https://me2em.com) — protocol blog: guides, tutorials, deep dives (RU) |
 | **Shipped** | `1.0.0-rc.1` — release-candidate line adopted (specs/v1.0.md §12), threat model, LTS security policy |
+| **Shipped** | `@me2em/pact` 1.0.0-rc.3 — the horizontal trust primitive (BL-58): Pact Journal, 2-party co-sign assembly, incremental journal verification (rc.3)
 | **Shipped** | Payment layer M0–M2 — `@me2em/core` rc.5–rc.7 (contracts + x402 v2 wire), `@me2em/x402` 1.0.0-rc.1 (transport), `@me2em/solana` 1.1.0-rc.1 (chain adapter: wallet tree, verification, pay, x402 signer), `@me2em/crypto` 1.1.0-rc.1 (SLIP-0010) |
+| **Shipped** | rc-line hardening — `@me2em/core` rc.8–rc.10 (JCS revocation P0.8, session lineage `sid` BL-06), `@me2em/react` rc.4–rc.5 (sid threading across renewals), `@me2em/pact` rc.4–rc.5 (`rosterDigest` BL-12/F8, subpath exports `@me2em/pact/transport` + `/testing`) |
 | **Next** | DevSecOps hardening — branch protection, coverage thresholds (CI pipeline live) |
-| **Next** | `@me2em/facilitator` — self-hosted x402 verify/settle service; SPL (token) transfers in `@me2em/solana` |
-| **Next** | `@me2em/messenger` (0.9) — first vertical; `@me2em/server` reference backend |
+| **Next** | SPL (token) transfers in `@me2em/solana` |
+| **Next** | `@me2em/pact` 1.0.0 — N-party assembly for the federation (v0.2 track, ≥3 notaries) |
 | **Next** | `@me2em/core` v1.0.0 GA — opens the 24-month LTS support window (7-day critical SLA) |
 | **Later** | ZK-proof integration (anonymous attribute verification) |
 
@@ -564,7 +567,7 @@ Forward-looking items: [BACKLOG.md](./BACKLOG.md).
 
 ## 📜 Protocol Specifications
 
-The normative, implementation-independent specification lives in **[`specs/v1.0.md`](./specs/v1.0.md)** (v1.0 program): derivation formulas and info strings, token formats, payload schemas, both verification modes, limits, and the issuance/Signer contract. Its machine-checkable form is **[`specs/test-vectors.json`](./specs/test-vectors.json)** — real conformance vectors regenerated by `packages/core/scripts/generate-vectors.ts` and enforced by the golden test `packages/core/test/vectors.spec.ts`. The pre-attestation draft was removed from the working tree (DR-7; retrievable from git history); the OpenAPI server spec remains planned (BL-22, with `@me2em/server`).
+The normative, implementation-independent specification lives in **[`specs/v1.0.md`](./specs/v1.0.md)** (v1.0 program): derivation formulas and info strings, token formats, payload schemas, both verification modes, limits, and the issuance/Signer contract. Its machine-checkable form is **[`specs/test-vectors.json`](./specs/test-vectors.json)** — real conformance vectors regenerated by `packages/core/scripts/generate-vectors.ts` and enforced by the golden test `packages/core/test/vectors.spec.ts`. The pre-attestation draft was removed from the working tree (DR-7; retrievable from git history); the OpenAPI server spec (BL-22) was annulled on 2026-11-24 — server flows are product scope (We2eM), not protocol artifacts.
 
 The payment layer is specified separately: **[`specs/tz-x402.md`](./specs/tz-x402.md)** — the x402 v2 transport ТЗ (codec, client/server orchestration, facilitator contract, `extra.me2em`), implemented by `@me2em/x402` and `@me2em/solana` and pinned to the upstream x402 v2 golden vectors (upstream commit `51a0664c`, 2026-10-26).
 
@@ -598,6 +601,7 @@ Me2eM builds on the shoulders of giants:
 - [`@solana/kit`](https://github.com/anza-xyz/kit) — Solana RPC client and transaction submission (`pay` path)
 - [`@solana-program/system`](https://github.com/solana-program/system) / [`@solana-program/memo`](https://github.com/solana-program/memo) — program clients for transfer and memo instructions
 - [`hash-wasm`](https://github.com/Daninet/hash-wasm) — Argon2id (WASM)
+- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785) — the canonical JSON form behind every deterministic serialization: derivation info strings, token payload hashing, Pact Journal `evHash` and roster digests
 - [`fake-indexeddb`](https://github.com/dumbmatter/fakeIndexedDB) — IndexedDB test double
 - [`tsup`](https://tsup.egoist.dev/) / [`typedoc`](https://typedoc.org/) / [`vitest`](https://vitest.dev/) — Build, docs, and test tooling
 

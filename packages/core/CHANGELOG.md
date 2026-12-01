@@ -1,5 +1,113 @@
 # Changelog
 
+## [1.0.0-rc.10] — 2026-11-24
+
+Session lineage (`sid`, BL-06) — the additive core change that makes a
+renewed session revocable **wholesale**: renewal rotates `jti`, so a
+lineage could previously only be revoked token-by-token. Additive under
+§12.1 — no existing field, key or derivation changes; the token type
+stays `me2em/session/v1`; pre-rc.10 tokens verify unchanged.
+
+### Added
+- **`sid` — session lineage id (BL-06).** `Session.create` stamps a
+  random `sid` (UUID v4) into every new payload; `SessionOptions.sid`
+  pins or threads it — a renewal passes the previous session's `sid`,
+  keeping the lineage stable while `jti` rotates. `sid` is **never
+  derived from the handle** (cross-audience unlinkability: the same
+  lineage id leaks nothing about the principal or the audience).
+  Payload field order: `…, jti, sid`, then `hPath` last (mirrors the
+  rc.1 construction contract). `Session.sid` exposes the lineage id
+  (`undefined` on legacy tokens).
+- **Lineage revocation.** `verifyStateless` / `verifyAttested` consult
+  `RevocationChecker.isRevoked` **twice** when `sid` is present — once
+  with the token `jti`, once with the lineage `sid`; either hit throws
+  `REVOKED @ SESSION`. Revoking the `sid` disables the whole lineage
+  (current and future renewals); revoking a `jti` disables exactly one
+  token. Existing checker implementations compile and behave unchanged —
+  a store that only ever receives `jti` values never matches a `sid`
+  lookup. A present-but-malformed `sid` (non-string/empty) fails closed
+  with `MALFORMED @ FORMAT` at parse time.
+- **Golden vectors v5.** Session rows pin `sid` explicitly
+  (`vector-sid-{handle,subhandle}-0001`); key order and the live-smoke
+  contract (payload key parity, end-to-end verification) re-pinned in
+  `test/vectors.spec.ts`. New `sid` unit tests: default randomness,
+  renewal threading, lineage vs per-token revocation, legacy-token
+  verification (single `isRevoked` probe), malformed-`sid` rejection,
+  attested-path lineage revocation.
+
+### Fixed
+- **`generate-vectors.ts` no longer clobbers foreign sections.** The
+  script rewrote `specs/test-vectors.json` wholesale — running it
+  silently dropped the `jcs` section (rc.9, P0.8) and the `pact` section
+  (rc.3) and reset `vector_file_version` to 2. It now merge-writes like
+  the pact generator: core-owned fields are refreshed, foreign sections
+  and non-base notes are preserved verbatim, the version is a floor
+  (`max(current, 5)`). The rc.9 `derive_resource_key` group (8 rows) —
+  present in the file but never reproduced by the script, hence lost on
+  regeneration — is now generated through the public API
+  (`deriveResourceKey`); the regenerated rows are byte-identical to the
+  rc.9 file.
+- **`no-useless-assignment`** in `attestation.ts` subjectId parsing
+  (from the 0bfd889 hardening pass; caught by the lint gate on this
+  branch).
+
+## [1.0.0-rc.9] — 2026-11-22
+
+P0.8 (decisions B1 + A4): the two additive core changes the pact ТЗ
+(M1.0) consumes — a JCS module and the dated revocation hook.
+
+### Added
+- **`crypto/jcs.ts` — JSON Canonicalization Scheme (RFC 8785)**
+  (`canonicalize` / `canonicalizeToString` / `CanonicalizationError`,
+  type `JsonValue`). UTF-16 code-unit property sorting, ECMAScript
+  number serialization (engine shortcut per ТЗ §2.2.2, pinned by the
+  RFC 8785 §3.2.4 byte vector and the Appendix B number table),
+  JSON string escaping with lone-surrogate rejection, fail-closed on
+  every input outside the I-JSON domain (BigInt, undefined, functions,
+  symbols, NaN/±Infinity, sparse arrays, `undefined` property values,
+  non-plain objects, cycles). Exported from the `crypto` namespace AND
+  at the package root. Deliberately separate from the byte-frozen
+  attestation/session serialization (ТЗ §2.3).
+- **`RevocationChecker.isRevokedAt?(jti, at)`** — optional dated
+  revocation lookup (PACTS D17, Tier 3): raw `jti`, unix seconds,
+  inclusive on `at`. Existing implementations compile unchanged;
+  `Session.verify` semantics untouched (still `isRevoked`, present
+  tense). Retrospective consumers (pact `verifyAct`) probe for the
+  method and degrade to Tier-3-unsupported when absent.
+- **Anchor-material pointer** in `crypto/derivation.ts` — documentation
+  only: which public derivation functions hand the raw node keys to
+  `@me2em/pact` (`deriveRootKey` / `deriveHandleKey` /
+  `deriveSubHandleKey`; ТЗ §5).
+- **`Handle.deriveResourceKey(resourceType, resourceId, {epoch?, revision?})`**
+  (states ТЗ, Фаза 3) — the third derivation domain: a 32-byte
+  **access-state key** per resource, the primitive behind
+  owner-controlled unlock, revocation and re-grant without a trusted
+  server. Salt `me2em/resource/{resourceType}/{resourceId}` — both
+  components canonicalized (NFKC → lowercase → trim) and
+  charset-validated (no `/` / `:` / whitespace; type ≤ 63, id ≤ 128
+  characters), making the salt join injective (`'Ｃhat-Msg '`,
+  `'Chat-Msg'`, `'chat-msg'` → one key); URIs/paths rejected — hash,
+  UUID or slug instead. `epoch` is the monotonic temporal anchor
+  (day index, block height, subscription period); `revision` is the
+  access state with **`revision: 0` valid here — the locked state**
+  (unlike `derivePassword`/`deriveChannelKey`, which keep
+  `revision ≥ 1`; both keep doing so — guard separation is pinned by
+  tests). Sync, `Uint8Array(32)`, `SubHandle` inherits, errors
+  `MALFORMED`/`FORMAT` + `TypeError` for non-strings. Info builder
+  `DERIVATION_PATHS.resource(epoch?, revision?)` — epoch segment
+  precedes revision, a segment is omitted when the value equals `1`
+  (base path frozen). Golden vectors: new `derive_resource_key` group
+  (8 rows — unlocked/locked/rotation/epoch/epoch+lock/NFKC/domain
+  separation), `specs/test-vectors.json` moves to version 3; all rc.8
+  vector groups unchanged. TSDoc is the single source of documentation
+  (usage examples included).
+
+### Notes
+- Strictly additive — consumers of rc.8 compile and behave identically
+  on rc.9; no existing vector changes.
+- Peer floor for `@me2em/pact` becomes `>=1.0.0-rc.9` (JCS +
+  `isRevokedAt`, specs/tz-pact.md §1).
+
 ## [1.0.0-rc.8] — 2026-11-18
 
 Contract glue for M1/M2: the x402 `PaymentSigner` contract moves into

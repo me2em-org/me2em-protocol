@@ -317,6 +317,8 @@ class Handle {
   static verify(sig: Uint8Array, data: Uint8Array, pub: Uint8Array): Promise<boolean>;
   derivePassword(context: string, options?: { revision?: number; byteLength?: number }): string;   // base64url secret
   deriveChannelKey(context: string, options?: { revision?: number }): Uint8Array;             // 32-byte AES key
+  deriveResourceKey(resourceType: string, resourceId: string,
+                    options?: { epoch?: number; revision?: number }): Uint8Array;  // 32-byte access-state key (rc.9)
   deriveSharedSecret(otherPublicKey: Uint8Array): Promise<Uint8Array>; // X25519 + HKDF
   deriveSubHandle(name: string, metadata?: SubHandleMetadata): Promise<SubHandle>;
   attestSubHandle(subName: string, grant: AttestationGrant,
@@ -376,19 +378,27 @@ class Session {
                         revocationChecker?: RevocationChecker): Promise<Session>;
   isExpired(): boolean;
   readonly handleId, handleName, audience, scopes, expiresAt, token, path, sessionId;
+  readonly sid;   // lineage id (rc.10) — undefined on legacy tokens
 }
 
 interface SessionOptions {
   audience: string; scopes: string[]; ttl: number; sessionId?: string;
+  sid?: string;   // lineage id: random by default; pass the previous
+                  // session's sid to keep a renewal in the same lineage
 }
 
 interface SessionPayload {            // signed token contents
   hId: string; hNm: string; hPath?: string[];
   aud: string; scp: string[]; exp: number; iat: number; jti: string;
+  sid?: string;                       // lineage id (rc.10): random at
+                                      // creation, stable across renewals
 }
 
 interface RevocationChecker {
   isRevoked(jti: string): Promise<boolean>;
+  // consulted with BOTH the session jti and the lineage sid (when
+  // present): revoking the sid disables the whole renewal lineage,
+  // revoking a jti disables exactly one token.
 }
 ```
 
@@ -561,6 +571,35 @@ label↔revision mapping (where one exists) is public metadata: keep it
 next to the credentials it describes (e.g. in the password manager's
 notes) — the secret itself is protected by the seed alone.
 
+### Resource-state keys (`deriveResourceKey`, since rc.9)
+
+The third derivation domain (`me2em/resource/`): a 32-byte key for a
+specific **access state** of a resource — the primitive behind
+owner-controlled unlock, revocation and re-grant without a trusted
+server. Two independent integer dimensions: `epoch` (which period of
+the context — a day index, a block height, a subscription period) and
+`revision` (the access state: `0` = locked — **valid here**, unlike
+password/channel, where revision must be ≥ 1 — `1` = unlocked, `N ≥ 2`
+= re-granted period or rotation). Components are canonicalized
+(NFKC → lowercase → trim) and charset-validated (no `/`, `:`,
+whitespace; type ≤ 63, id ≤ 128 characters — pass a content hash, a
+UUID or a slug, not a URI), so the salt join
+`me2em/resource/{type}/{id}` is injective. The normative contract and
+usage examples live in the TSDoc of `Handle.deriveResourceKey` — the
+single source of documentation.
+
+```typescript
+const hash = 'e3b0c442…'; // sha256 hex of the content = resource id
+const original = handle.deriveResourceKey('chat-msg', hash);                  // unlocked
+const blur     = handle.deriveResourceKey('chat-msg', hash, { revision: 0 }); // locked
+const month2   = handle.deriveResourceKey('stream', 'ch-42', { revision: 2 }); // new period
+const daily    = handle.deriveResourceKey('chat-msg', hash, { epoch: 20261105 });
+```
+
+Info strings: `me2em/resource/v1` → `…/e{epoch}` → `…/r{revision}`
+(epoch precedes revision; a segment is omitted when the value equals
+`1`), centralized in `DERIVATION_PATHS.resource(epoch?, revision?)`.
+
 ## 🎯 Core Use Cases
 
 Mapped to the official registry — see [USE_CASES.md](./USE_CASES.md):
@@ -651,8 +690,13 @@ GC/JIT may retain copies (see `THREAT_MODEL.md` §5.2 in the repository).
 - Store seeds encrypted (PIN/biometric + AES-GCM); keep the root offline
   except for issuance ceremonies.
 - Use short session TTLs (≤ 1 hour recommended).
-- Implement a `RevocationChecker` (e.g., Redis SET) — it is consulted for
-  attestation **and** session `jti` in `verifyAttested`.
+- Implement a `RevocationChecker` (e.g., Redis SET) — in `verifyAttested`
+  it is consulted for attestation `jti` values, and for the session
+  `jti` **and** lineage `sid` (rc.10): revoking a session's `sid`
+  disables every token of that renewal lineage in one move.
+- Thread the `sid` through renewals (the `@me2em/react` `useSession`
+  hook does this automatically) — a renewal with a fresh random `sid`
+  starts a lineage the old id cannot revoke.
 - Prefer `verifyAttested` for any external audience; reserve
   `verifyStateless` for infrastructure you fully control.
 - Scope `subNamePatterns` as narrowly as possible — a holder can do
@@ -671,10 +715,12 @@ GC/JIT may retain copies (see `THREAT_MODEL.md` §5.2 in the repository).
 cd packages/core && pnpm test
 ```
 
-The test suite (447 tests) covers: deterministic derivation and
+The test suite (502 tests) covers: deterministic derivation and
 cross-entry-point key consistency, name canonicalization, derivation
 revisions (r1 byte-parity, r2 independence, NFKC contexts), session
-lifecycle (create, verify, tamper, expiry, iat), revocation, SubHandle
+lifecycle (create, verify, tamper, expiry, iat), session lineage
+revocation (`sid`: renewal threading, wholesale lineage revocation,
+legacy tokens, malformed values), revocation, SubHandle
 constraint enforcement, MAX_DEPTH leaf enforcement, attestation
 issue/decode/signature determinism and validation, the full
 `verifyAttested` chain (28 cases including nesting, wildcard permitting,
@@ -693,7 +739,9 @@ payment-layer surface landed additively in rc.3–rc.7 (contracts +
 registry + wallet binding in rc.3, x402 wire types in rc.5, the `pay`
 `opts` parameter in rc.6, the settle-response guard fix in rc.7) under
 the payment-layer specification (`specs/tz-x402.md` in the repository).
-Remaining recommendations — session lineage (`sid`), zeroization
+Session lineage revocation (`sid`) shipped in rc.10: `Session.create`
+stamps a random lineage id, renewals thread it, and revocation checks
+both `jti` and `sid`. Remaining recommendations — zeroization
 hardening, attestation reference compression, and the vertical
 packages (`@me2em/messenger`, `@me2em/iot`) — are tracked in the
 repository backlog, which is advisory and not part of the shipped API
