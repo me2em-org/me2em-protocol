@@ -12,7 +12,20 @@ import { decodeEvent, encodeEvent } from '../codec.js';
 import { PactError } from '../errors.js';
 import type { Event } from '../types.js';
 
-/** Exports the journal: JCS(event) per line, LF-terminated. */
+/**
+ * Exports the journal: JCS(event) per line, LF-terminated (D47, Р8).
+ * Byte-exact — full `sig[]` preserved (B-8), so replicas exchange
+ * identical artifacts regardless of signature-set differences.
+ *
+ * @param events - The journal events in order.
+ * @returns UTF-8 bytes of the NDJSON export (empty for an empty
+ *   journal); the last line is always LF-terminated.
+ *
+ * @example
+ * ```ts
+ * await fs.writeFile('pact.journal', exportJournal(events));
+ * ```
+ */
 export function exportJournal(events: Event[]): Uint8Array {
   const lines = events.map((e) => encodeEvent(e));
   const total = lines.reduce((acc, l) => acc + l.length + 1, 0);
@@ -26,7 +39,21 @@ export function exportJournal(events: Event[]): Uint8Array {
   return out;
 }
 
-/** Imports a journal export: strict per-line parse, nothing skipped. */
+/**
+ * Imports a journal export (D47, Р8): strict per-line parse — blank
+ * lines, whitespace padding, CRLF, invalid UTF-8/JSON and D35 limit
+ * violations reject; nothing is skipped.
+ *
+ * @param bytes - The export bytes (a missing final LF is accepted).
+ * @returns The parsed events in order (empty for empty input).
+ * @throws {@link PactError} `MALFORMED @ import` on any deviation.
+ *
+ * @example
+ * ```ts
+ * const events = importJournal(await fs.readFile('pact.journal'));
+ * const result = verifyJournal(events);
+ * ```
+ */
 export function importJournal(bytes: Uint8Array): Event[] {
   let text: string;
   try {

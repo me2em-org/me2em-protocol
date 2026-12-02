@@ -9,6 +9,14 @@ import type { Event } from '../types.js';
  * re-verifies and retries on the winning branch (history before the
  * split stays valid, D27). Implementations decide persistence; the
  * protocol only fixes the contract.
+ *
+ * @example
+ * ```ts
+ * const store = new MemoryStore();
+ * await store.append(ZERO32, genesis);      // first event — head ZERO32
+ * await store.append(await store.head(), next);
+ * for (const e of await store.read()) console.log(e.sq, e.ty);
+ * ```
  */
 export interface JournalStore {
   /**

@@ -9,7 +9,25 @@ export interface ExitInput {
   rs?: string;
 }
 
-/** Assembles EXIT — self-event, the exiting member signs against the verified prefix `events`. */
+/**
+ * Assembles EXIT — self-event, signed by the exiting member's current
+ * key (D18a); the member leaves the ACTIVE roster.
+ *
+ * @param events - The verified journal prefix.
+ * @param input - Optional reason (≤ 256 chars).
+ * @param signerKeys - Exactly one key — the exiting member's pact key.
+ * @param clock - Optional clock injection (Р4); defaults to the
+ *   system clock.
+ * @returns The assembled, verified EXIT event.
+ * @throws {@link PactError} `MALFORMED @ assemble` when `signerKeys`
+ *   is not exactly one key; verification failures propagate from
+ *   {@link finalize}.
+ *
+ * @example
+ * ```ts
+ * const exit = assembleExit(events, { rs: 'leaving' }, [memberKey]);
+ * ```
+ */
 export function assembleExit(events: Event[], input: ExitInput, signerKeys: Uint8Array[], clock?: Clock): Event {
   // D18a: exactly the exiting member's current key signs.
   if (signerKeys.length !== 1) {

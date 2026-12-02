@@ -39,7 +39,16 @@ import {
   type WarningCode,
 } from './types.js';
 
-/** Verification outcome (ТЗ §3.3): `warnings: []` means "no warnings". */
+/**
+ * Verification outcome (ТЗ §3.3): `warnings: []` means "no warnings".
+ *
+ * @example
+ * ```ts
+ * const result = verifyJournal(events);
+ * if (result.ok) console.log(result.journalHead, result.rosterDigest);
+ * else console.error(result.error?.code, result.error?.context);
+ * ```
+ */
 export interface VerifyResult {
   ok: boolean;
   error?: PactError;
@@ -495,17 +504,24 @@ function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
  * the atomicity invariant of the verifier, and it is normative, not
  * incidental: every check precedes every mutation, both in `apply`
  * itself (chain → envelope → skew → signatures; even the pid latch
- * commits with the event) and inside {@link applyEvent} (each event
+ * commits with the event) and inside `applyEvent` (each event
  * type validates its semantics — quorum, grammar, membership — before
  * its first `state.*` write; PACTS §7.7 order). The review tests
  * (`test/verify.spec.ts`, "atomicity") pin this by simulating a
- * failure *inside* {@link applyEvent} and a failed *first* apply,
+ * failure *inside* `applyEvent` and a failed *first* apply,
  * asserting the whole committed state via
- * {@link JournalVerifier._debugState} — a future event type that
+ * `_debugState()` — a future event type that
  * mutates before it validates will fail them.
  *
  * Skew (RC3-D5): the Clock is read per applied event; pin the clock
  * (or set `skewCheck: 'none'`) for era-consistent streaming replays.
+ *
+ * @example
+ * ```ts
+ * const verifier = createJournalVerifier({ now: () => 1700000000 });
+ * for (const event of incoming) verifier.apply(event);
+ * const { roster, journalHead } = verifier.snapshot();
+ * ```
  */
 export class JournalVerifier {
   private readonly clock: Clock;
@@ -513,6 +529,10 @@ export class JournalVerifier {
   /** RC3-D1: hash-commitment of the applied prefix. */
   private commitment: Uint8Array;
 
+  /**
+   * @param clock - Verification reference (C3); defaults to the system clock.
+   * @param opts - `{ skewCheck: 'all' | 'none' }` — see {@link VerifyOptions}.
+   */
   constructor(clock?: Clock, opts?: VerifyOptions) {
     this.clock = clock ?? systemClock();
     this.skewCheck = opts?.skewCheck ?? 'all';
@@ -531,8 +551,15 @@ export class JournalVerifier {
   }
 
   /**
-   * Full verification + application of one event. Throws `PactError`
-   * on the first violation — the state is left unchanged.
+   * Full verification + application of one event (PACTS §7.7 order:
+   * chain → envelope/skew → signatures → semantics/quorum).
+   *
+   * @param event - The event to verify and apply; `sq` must equal the
+   *   current height and `ph` — the current head.
+   * @throws {@link PactError} on the first violation: `FORK_DETECTED`
+   *   (chain), `MALFORMED` / `UNKNOWN_EVENT_TYPE` / `PAYLOAD_TOO_LARGE`
+   *   (envelope/payload), `SKEW`, `SIGNATURE_INVALID`, `INVALID_QUORUM`
+   *   (semantics). The state is left unchanged on failure.
    */
   apply(event: Event): void {
     const state = states.get(this)!;
@@ -584,6 +611,13 @@ export class JournalVerifier {
    * re-derived from the actual content (JCS + SHA-256, no signatures,
    * no state machine) — then the full check of `[height..len)`.
    * A no-op suffix applies nothing and still re-checks the prefix.
+   *
+   * @param events - The journal array to verify: the committed prefix
+   *   `[0..height)` plus the suffix `[height..len)` to apply in order.
+   * @throws {@link PactError} `FORK_DETECTED` when the array is shorter
+   *   than the committed prefix or the prefix diverges from the
+   *   hash-commitment; otherwise whatever {@link apply} throws on the
+   *   first bad suffix event.
    */
   applySuffix(events: Event[]): void {
     const height = states.get(this)!.events.length;
@@ -627,7 +661,13 @@ export class JournalVerifier {
     }
   }
 
-  /** Success view of the committed state (same fields as a clean verifyJournal). */
+  /**
+   * Success view of the committed state (same fields as a clean
+   * {@link verifyJournal} run over the applied events).
+   *
+   * @returns The {@link VerifyResult}: `ok: true`, the sorted roster,
+   *   `rosterDigest`, `pactRoot`, `journalHead`, `seq`, `warnings: []`.
+   */
   snapshot(): VerifyResult {
     return successResult(states.get(this)!);
   }
@@ -645,7 +685,21 @@ export class JournalVerifier {
   }
 }
 
-/** Factory of {@link JournalVerifier} (RC3-D4). */
+/**
+ * Factory of {@link JournalVerifier} (RC3-D4).
+ *
+ * @param clock - Optional verification reference (C3); defaults to the
+ *   system clock.
+ * @param opts - Optional `{ skewCheck }` policy — see {@link VerifyOptions}.
+ * @returns A fresh incremental verifier with an empty committed state.
+ *
+ * @example
+ * ```ts
+ * const verifier = createJournalVerifier({ now: () => 1700000000 });
+ * verifier.applySuffix(events);
+ * const result = verifier.snapshot();
+ * ```
+ */
 export function createJournalVerifier(clock?: Clock, opts?: VerifyOptions): JournalVerifier {
   return new JournalVerifier(clock, opts);
 }
@@ -674,6 +728,15 @@ function replay(events: Event[], clock: Clock, skewCheck: 'all' | 'none' = 'all'
  *   skew comparison for structural replays outside the reference era
  *   (assembly `finalize`, archive replay); everything else verifies
  *   in full.
+ * @returns The {@link VerifyResult}: `ok` + `error` on failure;
+ *   `roster`, `rosterDigest`, `pactRoot`, `journalHead`, `seq` and an
+ *   always-empty `warnings` on success.
+ *
+ * @example
+ * ```ts
+ * const result = verifyJournal(events);
+ * if (!result.ok) throw result.error;
+ * ```
  */
 export function verifyJournal(events: Event[], clock?: Clock, opts?: VerifyOptions): VerifyResult {
   try {
@@ -696,6 +759,14 @@ export function verifyJournal(events: Event[], clock?: Clock, opts?: VerifyOptio
  * @param head - The JournalHead this prefix is claimed to end at.
  * @param clock - Optional verification reference (additive convenience;
  *   defaults to the system clock, same skew rule as verifyJournal).
+ * @returns The {@link VerifyResult} of the prefix replay; `ok: true`
+ *   only when the prefix is valid AND its head equals `head`.
+ *
+ * @example
+ * ```ts
+ * const result = verifyPrefix(prefix, head);
+ * if (!result.ok) throw result.error;
+ * ```
  */
 export function verifyPrefix(events: Event[], head: string, clock?: Clock): VerifyResult {
   try {
@@ -776,13 +847,29 @@ async function verifyChain(
  * 5. No `revocations` (or without `isRevokedAt`) ⇒ `tier3:
  *    'unsupported'`, warning `TIER3_UNSUPPORTED`, `ok: true`.
  *
- * @param clock - Optional verification reference (additive; the same
- *   skew rule as verifyJournal — pin it to the journal's era for
- *   retrospective acts).
- *
  * Compromise windows (D20): acts signed by a key later rotated with
  * `ca` reject with `REVOKED` (ROTATE_KEY) when `iat > ca`; older acts
  * pass with warning `PRE_COMPROMISE_ACT`.
+ *
+ * @param events - The full journal (must replay clean and contain the act).
+ * @param evHash - evHash of the act to verify (ACT, REVERSE_ACT or AMEND).
+ * @param revocations - Optional dated revocation checker — the Tier 3
+ *   gate (Р3.5): absence ⇒ `tier3: 'unsupported'` +
+ *   `TIER3_UNSUPPORTED`, still `ok: true`.
+ * @param chains - Out-of-band voucher-chain artifacts keyed by
+ *   membership id (the journal holds only the D34 hash-commits).
+ * @param clock - Optional verification reference (additive; the same
+ *   skew rule as verifyJournal — pin it to the journal's era for
+ *   retrospective acts).
+ * @returns The {@link VerifyResult} with `tier3` availability, the
+ *   act's state fields and any non-fatal `warnings` (Р10).
+ *
+ * @example
+ * ```ts
+ * const result = await verifyAct(events, actHash, revocations, chains);
+ * if (!result.ok) throw result.error;
+ * for (const w of result.warnings) console.warn(w.code);
+ * ```
  */
 export async function verifyAct(
   events: Event[],

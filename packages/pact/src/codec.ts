@@ -39,7 +39,17 @@ const STR_LIMITS = { dn: 64, rs: 256, no: 32 } as const;
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 const B64_INDEX = new Map<string, number>([...B64].map((c, i) => [c, i]));
 
-/** Unpadded base64url of bytes. */
+/**
+ * Unpadded base64url of bytes (RFC 4648 §5, canonical).
+ *
+ * @param bytes - The bytes to encode.
+ * @returns The unpadded base64url string (32 B → 43 chars).
+ *
+ * @example
+ * ```ts
+ * const ph = b64urlEncode(crypto.sha256(tbsBytes(event)));
+ * ```
+ */
 export function b64urlEncode(bytes: Uint8Array): string {
   let out = '';
   let i = 0;
@@ -63,6 +73,19 @@ export function b64urlEncode(bytes: Uint8Array): string {
  * (re-encode must match), byte length pinned when `expectedBytes` given.
  * `context` — the layer reporting the failure (codec by default; the
  * derivation module reports `derive`).
+ *
+ * @param value - The string to decode.
+ * @param field - Field name for error messages (e.g. `pid`, `sig[0].s`).
+ * @param expectedBytes - Exact decoded length to enforce, when known.
+ * @param context - Reporting layer for the {@link PactError}.
+ * @returns The decoded bytes.
+ * @throws {@link PactError} `MALFORMED` on invalid alphabet/length,
+ *   non-canonical input or a byte-length mismatch.
+ *
+ * @example
+ * ```ts
+ * const pidBytes = b64urlDecode(pid, 'pid', 16);
+ * ```
  */
 export function b64urlDecode(
   value: string,
@@ -349,6 +372,19 @@ function validateField(spec: FieldSpec, value: unknown, field: string, ctx: Pact
  * Strict payload validation for `ty` (PACTS §7.3 + D35 limits + D34
  * check-verification). Used by `decodeEvent`, `validateEvent` and every
  * assembler — all sides fail closed.
+ *
+ * @param ty - The event type (v1 registry) deciding the normative shape.
+ * @param pl - The payload object to validate.
+ * @param context - Reporting layer for the {@link PactError}.
+ * @throws {@link PactError} `MALFORMED` on unknown/missing fields or a
+ *   failed inline check; `PAYLOAD_TOO_LARGE` when the canonical payload
+ *   exceeds {@link PAYLOAD_MAX_BYTES}.
+ *
+ * @example
+ * ```ts
+ * assertValidPayload('EXIT', { rs: 'leaving' }); // ok
+ * assertValidPayload('ACT', { no: 'x'.repeat(33) }); // PAYLOAD_TOO_LARGE
+ * ```
  */
 export function assertValidPayload(
   ty: EventType,
@@ -407,6 +443,16 @@ export function assertValidPayload(
  * Canonical wire bytes of the event: JCS(event) — UTF-8. No schema
  * validation here (assemblers build valid events; the strict gate is
  * `decodeEvent` / `assertValidPayload`).
+ *
+ * @param event - The event to serialize.
+ * @returns The canonical JCS bytes (UTF-8).
+ * @throws {@link PactError} `MALFORMED @ codec` when the event is not
+ *   JSON-representable.
+ *
+ * @example
+ * ```ts
+ * const line = encodeEvent(event); // one NDJSON line of the export
+ * ```
  */
 export function encodeEvent(event: Event): Uint8Array {
   try {
@@ -423,6 +469,16 @@ export function encodeEvent(event: Event): Uint8Array {
  * verifier re-validates journal objects with 'verify', assemblers
  * report 'assemble'. An event type outside the v1 registry rejects
  * with `UNKNOWN_EVENT_TYPE`.
+ *
+ * @param event - The event object to validate (envelope + payload).
+ * @param context - Reporting layer for the {@link PactError}.
+ * @throws {@link PactError} `MALFORMED` / `UNKNOWN_EVENT_TYPE` /
+ *   `PAYLOAD_TOO_LARGE` on the first deviation from the normative shape.
+ *
+ * @example
+ * ```ts
+ * validateEvent(event, 'verify'); // throws unless fully well-formed
+ * ```
  */
 export function validateEvent(event: Event, context: PactErrorContext = 'codec'): void {
   if (event.typ !== 'me2em/pact-event/v1') {
@@ -477,6 +533,17 @@ export function validateEvent(event: Event, context: PactErrorContext = 'codec')
  * shape → per-type payload validation. Any deviation rejects
  * (`MALFORMED` / `UNKNOWN_EVENT_TYPE` / `PAYLOAD_TOO_LARGE`); nothing
  * is skipped or coerced.
+ *
+ * @param bytes - Canonical event bytes (UTF-8 JSON, JCS-normalized).
+ * @returns The parsed and fully validated event.
+ * @throws {@link PactError} `MALFORMED` on invalid UTF-8/JSON, unknown
+ *   or missing envelope fields, payload violations;
+ *   `UNKNOWN_EVENT_TYPE` / `PAYLOAD_TOO_LARGE` per {@link validateEvent}.
+ *
+ * @example
+ * ```ts
+ * const event = decodeEvent(line); // line = one export line
+ * ```
  */
 export function decodeEvent(bytes: Uint8Array): Event {
   let text: string;
@@ -517,6 +584,15 @@ export function decodeEvent(bytes: Uint8Array): Event {
 /**
  * To-be-signed bytes: JCS(event without the `sig` field). `typ`/`pid`
  * inside TBS give domain separation and anti-replay (D32).
+ *
+ * @param event - The event (its `sig` field is excluded).
+ * @returns The canonical bytes every signature is computed and
+ *   verified over.
+ *
+ * @example
+ * ```ts
+ * const s = crypto.sign(tbsBytes(event), pactKey);
+ * ```
  */
 export function tbsBytes(event: Event): Uint8Array {
   return canonicalize({
@@ -533,10 +609,18 @@ export function tbsBytes(event: Event): Uint8Array {
 /**
  * Event id (PACTS §2): b64url(SHA-256(TBS)). Journal chaining, roster
  * membership ids, ACT references and the JournalHead are all evHashes.
+ *
+ * @param event - The event to hash.
+ * @returns The b64url event hash (43 chars).
+ *
+ * @example
+ * ```ts
+ * const ref = evHash(invite); // ENROLL pl.ref / REVOKE_INVITE pl.ref
+ * ```
  */
 export function evHash(event: Event): string {
   return b64urlEncode(crypto.sha256(tbsBytes(event)));
 }
 
-/** The empty-chain head: b64url of 32 zero bytes (PACTS §2). */
+/** The empty-chain head: b64url of 32 zero bytes (PACTS §2) — `ph` of GENESIS and the head of an empty store. */
 export const ZERO32: string = b64urlEncode(new Uint8Array(32));

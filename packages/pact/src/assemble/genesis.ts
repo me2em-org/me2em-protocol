@@ -26,7 +26,29 @@ export interface GenesisInput {
   clock?: Clock;
 }
 
-/** Assembles the first event of a pact: sq 0, ph ZERO32, all founders sign. */
+/**
+ * Assembles the first event of a pact (PACTS §7.5): sq 0, `ph` ZERO32,
+ * every founder signs (co-signature). The result is verified against
+ * the empty prefix (B-7) and ready for the store's CAS-append with
+ * expectedHead ZERO32.
+ *
+ * @param input - Genesis parameters — see {@link GenesisInput}.
+ * @returns The GENESIS event.
+ * @throws {@link PactError} `MALFORMED @ assemble` when `founderKeys`
+ *   do not cover `ft.p` exactly (no one extra, none missing);
+ *   verification failures propagate from {@link finalize}.
+ *
+ * @example
+ * ```ts
+ * const genesis = assembleGenesis({
+ *   pid, ch,
+ *   cn: { th: {}, im: 'bearer', w: false },
+ *   ft: [{ p: alicePub, pp: aliceAnchorPub, an: 'identity' }],
+ *   founderKeys: [alicePactKey],
+ * });
+ * await store.append(ZERO32, genesis);
+ * ```
+ */
 export function assembleGenesis(input: GenesisInput): Event {
   const clock = input.clock ?? systemClock();
   const pubs = input.founderKeys.map((k) => b64urlEncode(crypto.getPublicKey(k)));

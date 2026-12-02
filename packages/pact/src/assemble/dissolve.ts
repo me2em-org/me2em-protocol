@@ -9,7 +9,26 @@ export interface DissolveInput {
   rs?: string;
 }
 
-/** Assembles DISSOLVE — default threshold any (A2) against the verified prefix `events`. */
+/**
+ * Assembles DISSOLVE against the verified prefix `events` — default
+ * threshold `any` (A2, deadlock-free exit).
+ *
+ * @param events - The verified journal prefix.
+ * @param input - Optional reason (≤ 256 chars).
+ * @param signerKeys - Pact keys of the signing members (≥ 1; the
+ *   quorum defaults to `any` unless the constitution overrides
+ *   DISSOLVE).
+ * @param clock - Optional clock injection (Р4); defaults to the
+ *   system clock.
+ * @returns The assembled, verified DISSOLVE event.
+ * @throws {@link PactError} `MALFORMED @ assemble` when no signer key
+ *   is given; verification failures propagate from {@link finalize}.
+ *
+ * @example
+ * ```ts
+ * const dissolve = assembleDissolve(events, { rs: 'unrecoverable deadlock' }, [memberKey]);
+ * ```
+ */
 export function assembleDissolve(events: Event[], input: DissolveInput, signerKeys: Uint8Array[], clock?: Clock): Event {
   // §7.5: ACTIVE members sign — at least one key is required.
   if (signerKeys.length < 1) {

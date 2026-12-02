@@ -18,7 +18,25 @@ export interface InviteInput {
   ep?: string;
 }
 
-/** Assembles INVITE against the verified prefix `events`. */
+/**
+ * Assembles INVITE against the verified prefix `events` (PACTS §7.5,
+ * D13): the quorum comes from the constitution active before the event.
+ *
+ * @param events - The verified journal prefix.
+ * @param input - Invite parameters; `ep` is required under
+ *   `im: 'pinned'` (D13).
+ * @param signerKeys - Pact keys of the signing members (quorum decides).
+ * @param clock - Optional clock injection (Р4); defaults to the
+ *   system clock.
+ * @returns The assembled, verified INVITE event.
+ * @throws {@link PactError} on any verification failure (B-7 —
+ *   fail-closed).
+ *
+ * @example
+ * ```ts
+ * const invite = assembleInvite(events, { an: 'identity' }, [founderKey]);
+ * ```
+ */
 export function assembleInvite(events: Event[], input: InviteInput, signerKeys: Uint8Array[], clock?: Clock): Event {
   return buildEvent(events, 'INVITE', {
     ...(input.dn !== undefined ? { dn: input.dn } : {}),

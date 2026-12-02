@@ -41,6 +41,15 @@ export const PACT_KEY_INFO_PREFIX = 'me2em/pact/v1';
  * @param gen - Key generation, integer ≥ 0.
  * @returns The 32-byte pact private key.
  * @throws {@link PactError} `MALFORMED @ derive` on invalid arguments.
+ *
+ * @example
+ * ```ts
+ * import { crypto } from '@me2em/core';
+ *
+ * const anchorKey = crypto.deriveHandleKey(rootKey, 'pact-handle');
+ * const pactKey = derivePactKey(anchorKey, pid, ch, 0);
+ * const pactPub = b64urlEncode(crypto.getPublicKey(pactKey));
+ * ```
  * @since 1.0.0-rc.1
  */
 export function derivePactKey(
