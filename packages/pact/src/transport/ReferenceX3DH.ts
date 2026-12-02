@@ -59,6 +59,18 @@ export interface ReferenceX3DHOptions {
  * Reference Channel: X3DH-authenticated offer/accept + GENESIS
  * co-signing, both endpoints local (a test/integration double with
  * real cryptography — not a network transport).
+ *
+ * @example
+ * ```ts
+ * const channel = new ReferenceX3DH({
+ *   responder: authorityIdentity,
+ *   initiator: inviteeIdentity,
+ *   responderPactKey: authorityPactKey,
+ *   initiatorPactKey: inviteePactKey,
+ * });
+ * const accept = await channel.offer(offer);
+ * const coSigned = await channel.genesis(authorityGenesis);
+ * ```
  */
 export class ReferenceX3DH implements Channel {
   private readonly opts: ReferenceX3DHOptions;
@@ -69,6 +81,18 @@ export class ReferenceX3DH implements Channel {
     this.opts = opts;
   }
 
+  /**
+   * Runs the initiator side of X3DH against the authority's fresh
+   * prekey bundle, completes the handshake on the authority side and
+   * pins the shared session secret (D34 check-verification of the
+   * inline context included).
+   *
+   * @param o - The invite offer (pid + context commitment).
+   * @returns The acceptance — pid + the authority's pactPub.
+   * @throws {@link PactError} `MALFORMED @ transport` when the inline
+   *   context does not hash to `ch`, X3DH fails, or the optional peer
+   *   `@me2em/crypto` is not installed.
+   */
   async offer(o: Offer): Promise<Accept> {
     const x3dh = await loadCrypto();
     // D34 check-verification of inline context against the commitment:
@@ -105,6 +129,17 @@ export class ReferenceX3DH implements Channel {
     return this.accepted;
   }
 
+  /**
+   * Co-signing step: verifies the authority's signature over the TBS,
+   * checks the envelope (GENESIS, pid match, `ph` ZERO32, exactly one
+   * signature so far) and appends the initiator's signature.
+   *
+   * @param g - The authority-signed GENESIS event.
+   * @returns The co-signed GENESIS (authority + initiator signatures).
+   * @throws {@link PactError} `MALFORMED @ transport` on ordering,
+   *   envelope or pid violations; `SIGNATURE_INVALID` when the
+   *   authority's signature does not verify against its pact key.
+   */
   async genesis(g: Event): Promise<Event> {
     if (!this.sessionSecret || !this.accepted) {
       throw new PactError('MALFORMED', 'transport', 'offer() must complete before genesis()');
@@ -143,7 +178,18 @@ export class ReferenceX3DH implements Channel {
   }
 }
 
-/** Clock passthrough for callers assembling over the channel (Р4). */
+/**
+ * Clock passthrough for callers assembling over the channel (Р4): a
+ * {@link Clock} frozen at the given unix-second instant.
+ *
+ * @param now - The instant to pin (defaults to the current time).
+ * @returns A {@link Clock} returning exactly `now`.
+ *
+ * @example
+ * ```ts
+ * assembleInvite(events, input, keys, channelClock());
+ * ```
+ */
 export function channelClock(now = Math.floor(Date.now() / 1000)): Clock {
   return { now: () => now };
 }

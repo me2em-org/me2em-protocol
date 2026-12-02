@@ -29,6 +29,11 @@ export type ThresholdMode = 'all' | 'any' | 'k-of-active' | 'founder';
  * Quorum threshold (PACTS §4). `k` is meaningful for `k-of-active`
  * only (integer ≥ 1); the requirement at verification time is
  * `min(k, active mass)` (B-5).
+ *
+ * @example
+ * ```ts
+ * const th: Threshold = { m: 'k-of-active', k: 2 };
+ * ```
  */
 export interface Threshold {
   m: ThresholdMode;
@@ -40,6 +45,15 @@ export interface Threshold {
  * an invite to a concrete invitee, `bearer` — to whoever presents it
  * (D13). `w` — weights enabled: threshold mass is the sum of member
  * weights (B-6).
+ *
+ * @example
+ * ```ts
+ * const cn: Constitution = {
+ *   th: { DISSOLVE: { m: 'any' } },
+ *   im: 'bearer',
+ *   w: false,
+ * };
+ * ```
  */
 export interface Constitution {
   th: Partial<Record<EventType, Threshold>>;
@@ -57,6 +71,17 @@ export interface Signature {
  * Journal event envelope (PACTS §7.1). `pl` shape per `ty` is
  * normative (PACTS §7.3) and enforced by strict parse — unknown or
  * missing fields reject (`MALFORMED`).
+ *
+ * @example
+ * ```ts
+ * const event: Event = {
+ *   typ: 'me2em/pact-event/v1',
+ *   pid, sq: 1, ph: prevHash,
+ *   ty: 'ACT', pl: { no: 'approved' },
+ *   iat: 1700000000,
+ *   sig: [{ p: pactPub, s: signature }],
+ * };
+ * ```
  */
 export interface Event {
   typ: 'me2em/pact-event/v1';
@@ -69,7 +94,13 @@ export interface Event {
   sig: Signature[];
 }
 
-/** Founder entry of GENESIS (PACTS §7.3): p = pactPub, pp = anchor node pub. */
+/** Founder entry of GENESIS (PACTS §7.3): p = pactPub, pp = anchor node pub.
+ *
+ * @example
+ * ```ts
+ * const founder: Founder = { p: pactPub, pp: anchorPub, an: 'identity' };
+ * ```
+ */
 export interface Founder {
   p: string;
   pp: string;
@@ -83,6 +114,11 @@ export interface Founder {
  * commitment — `rh` = b64url(SHA-256(JCS(chain))), `rp` = root pub of
  * the anchor Identity. Full chains travel out-of-band keyed by
  * membership id (evHash of the membership event).
+ *
+ * @example
+ * ```ts
+ * const vc: Voucher = { rh: chainHash, rp: rootIdentityPub };
+ * ```
  */
 export interface Voucher {
   rh: string;
@@ -99,7 +135,13 @@ export type WarningCode =
   | 'NO_VOUCHER'
   | 'VOUCHER_UNRESOLVED';
 
-/** Clock injection (C3, Р4): unix seconds. Assembly does not defend against skew — verify does. */
+/** Clock injection (C3, Р4): unix seconds. Assembly does not defend against skew — verify does.
+ *
+ * @example
+ * ```ts
+ * const clock: Clock = { now: () => Math.floor(Date.now() / 1000) };
+ * ```
+ */
 export interface Clock {
   now(): number;
 }

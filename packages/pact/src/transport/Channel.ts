@@ -33,8 +33,20 @@ export interface Accept {
  * Injected transport (B2): the pact package depends on nothing but
  * core — real deployments wire their own Channel (server relay,
  * sneakernet, messenger). `genesis` returns the co-signed event.
+ *
+ * @example
+ * ```ts
+ * const accept = await channel.offer({ typ: 'me2em/pact-offer/v1', pid, ch });
+ * const coSigned = await channel.genesis(authoritySignedGenesis);
+ * ```
  */
 export interface Channel {
+  /**
+   * Presents the invite offer to the authority; returns its acceptance.
+   *
+   * @param o - The invite offer (pid + context commitment).
+   * @returns The acceptance — pid + the inviting member's pactPub.
+   */
   offer(o: Offer): Promise<Accept>;
   /** Takes the authority-signed GENESIS, returns it co-signed. */
   genesis(g: Event): Promise<Event>;

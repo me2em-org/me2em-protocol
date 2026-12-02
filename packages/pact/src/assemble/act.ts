@@ -12,7 +12,24 @@ export interface ActInput {
   no?: string;
 }
 
-/** Assembles ACT against the verified prefix `events`. */
+/**
+ * Assembles ACT against the verified prefix `events` (PACTS §7.5) —
+ * the pact's primary decision record.
+ *
+ * @param events - The verified journal prefix.
+ * @param input - Inline `doc` (≤ 2048 B, requires the matching `dh`
+ *   commitment, D34) or a bare `dh`; optional note (≤ 32 chars).
+ * @param signerKeys - Pact keys of the signing members (quorum decides).
+ * @param clock - Optional clock injection (Р4); defaults to the
+ *   system clock.
+ * @returns The assembled, verified ACT event.
+ * @throws {@link PactError} on any verification failure (B-7).
+ *
+ * @example
+ * ```ts
+ * const act = assembleAct(events, { no: 'approved' }, [memberKey]);
+ * ```
+ */
 export function assembleAct(events: Event[], input: ActInput, signerKeys: Uint8Array[], clock?: Clock): Event {
   return buildEvent(events, 'ACT', {
     ...(input.dh !== undefined ? { dh: input.dh } : {}),

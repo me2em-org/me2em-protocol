@@ -11,7 +11,28 @@ export interface RotateInput {
   ca?: number;
 }
 
-/** Assembles ROTATE_KEY — parent + new key sign (D39) against the verified prefix `events`. */
+/**
+ * Assembles ROTATE_KEY — exactly parent + new key sign (D39): the
+ * roster entry (weight, membership id, voucher) moves to the new key.
+ *
+ * @param events - The verified journal prefix.
+ * @param input - `np` — the new pactPub; optional `ca` compromise
+ *   window (D20).
+ * @param signerKeys - Exactly two keys — the current (parent) and the
+ *   new pact key, in any order (the parent is derived from the
+ *   signature set).
+ * @param clock - Optional clock injection (Р4); defaults to the
+ *   system clock.
+ * @returns The assembled, verified ROTATE_KEY event.
+ * @throws {@link PactError} `MALFORMED @ assemble` when `signerKeys`
+ *   is not exactly two keys; verification failures propagate from
+ *   {@link finalize}.
+ *
+ * @example
+ * ```ts
+ * const rotate = assembleRotate(events, { np: newPub }, [oldKey, newKey]);
+ * ```
+ */
 export function assembleRotate(events: Event[], input: RotateInput, signerKeys: Uint8Array[], clock?: Clock): Event {
   // D39: exactly parent + new key — rejected before building (distinct
   // keys are enforced by signaturesFor, §7.6).
