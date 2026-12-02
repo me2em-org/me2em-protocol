@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Me2em: Identity (root, center) — Handles (contexts, corners). No edges: derivation is stateless. -->
+  <rect width="16" height="16" rx="3" fill="#0083fe"/>
+
+  <!-- Верх-лево -->
+  <rect x="3" y="3" width="4" height="4" fill="#fff"/>
+  <!-- Верх-право -->
+  <rect x="9" y="3" width="4" height="4" fill="#fff"/>
+  <!-- Низ-лево -->
+  <rect x="3" y="9" width="4" height="4" fill="#fff"/>
+  <!-- Низ-право -->
+  <rect x="9" y="9" width="4" height="4" fill="#fff"/>
+</svg>
