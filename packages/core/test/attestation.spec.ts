@@ -669,3 +669,109 @@ describe('Attestation: wallet fields in issue (v1 optional extensions §5.1)', (
     expectAttestationErrorSync(() => Attestation.decode(tampered), 'MALFORMED', 'FORMAT');
   });
 });
+
+describe('Attestation: serverUrl in issue (v1 optional extension §5.2)', () => {
+  const CHAIN = 'solana:devnet';
+  const GOOD_ADDRESS = 'GoodSolanaDevnetAddress';
+  const grant = { scopes: ['read'], maxSessionTtl: 3600 };
+
+  const issueWith = (opts: Record<string, string | undefined>): Promise<Attestation> => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    return Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test',
+      grant,
+      { jti: 'server-url-opts', now: 1700000000, ttlSeconds: 3600, ...opts }
+    );
+  };
+
+  it('serverUrl alone → ok, closes the canonical tail', async () => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    const att = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', grant,
+      { jti: 'server-url-opts', now: 1700000000, ttlSeconds: 3600,
+        serverUrl: 'https://api.epam.com' }
+    );
+    expect(att.payload.serverUrl).toBe('https://api.epam.com');
+    expect(Object.keys(att.payload).slice(-1)).toEqual(['serverUrl']);
+    await expect(Attestation.verifySignature(att.token, signerPub)).resolves.toBe(true);
+  });
+
+  it('serverUrl with wallet fields → emitted after subjectWalletPath', async () => {
+    const att = await issueWith({
+      subjectWallet: GOOD_ADDRESS,
+      subjectWalletChain: CHAIN,
+      subjectWalletPath: "m/44'/501'/0'/0'",
+      serverUrl: 'https://api.epam.com',
+    });
+    expect(Object.keys(att.payload).slice(-4)).toEqual(
+      ['subjectWallet', 'subjectWalletChain', 'subjectWalletPath', 'serverUrl']
+    );
+    // serverUrl is independent of the wallet pairing rules.
+    expect(att.payload.subjectWalletPath).toBe("m/44'/501'/0'/0'");
+  });
+
+  it('byte-identity: the same inputs without serverUrl emit no tail field', async () => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    const base = { scopes: ['read'], maxSessionTtl: 3600 };
+    const plain = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', base,
+      { jti: 'same', now: 1700000000, ttlSeconds: 3600 }
+    );
+    const withEmptyServerUrl = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', base,
+      { jti: 'same', now: 1700000000, ttlSeconds: 3600, serverUrl: undefined }
+    );
+    expect(withEmptyServerUrl.token).toBe(plain.token);
+    expect(Object.keys(plain.payload)).not.toContain('serverUrl');
+  });
+
+  it('structural rejections: empty, whitespace (space run, NBSP, newline), over 512 chars', async () => {
+    for (const bad of ['', ' ', 'a b', '\u00a0', 'a\nb', `https://x.com/${'a'.repeat(520)}`]) {
+      await expectAttestationError(
+        issueWith({ serverUrl: bad }),
+        'MALFORMED', 'FORMAT'
+      );
+    }
+  });
+
+  it('grammar rejections: relative URL, non-http scheme', async () => {
+    for (const bad of ['api.epam.com', 'ftp://api.epam.com', 'javascript:alert(1)', '//api.epam.com']) {
+      await expectAttestationError(
+        issueWith({ serverUrl: bad }),
+        'MALFORMED', 'FORMAT'
+      );
+    }
+  });
+
+  it('decode tolerates a non-URL serverUrl (string type only — §5.2 rule 5)', () => {
+    const payload = {
+      typ: ATTESTATION_TYPE,
+      subjectName: 'test',
+      subjectId: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      grant: { scopes: ['read'], maxSessionTtl: 3600 },
+      iat: 1700000000,
+      exp: 1700003600,
+      jti: 'decode-tolerance',
+      serverUrl: 'not-a-url',
+    };
+    const payloadB64 = base64urlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+    const token = `${payloadB64}.${base64urlEncode(new Uint8Array(64))}`;
+    const decoded = Attestation.decode(token);
+    expect(decoded.serverUrl).toBe('not-a-url');
+  });
+
+  it('decode rejects a non-string serverUrl → MALFORMED/FORMAT', async () => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    const att = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', grant,
+      { jti: 'decode-type', now: 1700000000, ttlSeconds: 3600,
+        serverUrl: 'https://api.epam.com' }
+    );
+    const tampered = tamperPayload(att.token, (p) => { p.serverUrl = 42; });
+    expectAttestationErrorSync(() => Attestation.decode(tampered), 'MALFORMED', 'FORMAT');
+  });
+});

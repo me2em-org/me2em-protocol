@@ -18,6 +18,14 @@ export const ATTESTATION_MAX_PAYLOAD = 2048;
 /** Maximum accepted length of an attestation `jti` (hardening, PR-7). */
 const MAX_JTI_LENGTH = 256;
 
+/**
+ * Maximum accepted length of the optional `serverUrl` extension (§5.2).
+ * `parseToken` rejects payloads over {@link ATTESTATION_MAX_PAYLOAD} at
+ * decode, so issuance must enforce its own bound — a longer URL would
+ * produce a token the issuer itself cannot decode.
+ */
+const MAX_SERVER_URL_LENGTH = 512;
+
 export interface AttestationGrant {
   /**
    * Audiences the subject may create sessions for.
@@ -62,6 +70,14 @@ export interface AttestationPayload {
   subjectWallet?: string;
   subjectWalletChain?: string;
   subjectWalletPath?: string;
+  /**
+   * v1 optional extension (specs/v1.0.md §5.2) — absolute `http`/`https`
+   * URL of the service the subject operates for `subjectName`. Closes
+   * the canonical tail (`…, subjectWalletPath, serverUrl`), is
+   * independent of the wallet fields, and follows the same
+   * omit-if-undefined rule; decode tolerates any string value.
+   */
+  serverUrl?: string;
 }
 
 function throwFormat(code: AttestationErrorCode, msg: string): never {
@@ -228,6 +244,53 @@ function validateWalletOpts(
 }
 
 /**
+ * Validates the v1 optional `serverUrl` extension (§5.2) passed in
+ * `Attestation.issue` opts. Returns `{}` when absent; otherwise the
+ * checks run in normative order, each failing with a distinct
+ * `MALFORMED`/`FORMAT` message:
+ *
+ * 1. Structural — a non-empty string without any whitespace character
+ *    (the full `\s` class) of at most {@link MAX_SERVER_URL_LENGTH}
+ *    characters. The whitespace rule precedes URL parsing because the
+ *    WHATWG URL parser silently strips tabs and newlines — a raw `"\n"`
+ *    must fail structurally, not turn into a "valid" URL.
+ * 2. Grammar — MUST parse as an absolute URL (`new URL` without a base)
+ *    and MUST use the `http` or `https` scheme. Decode stays tolerant
+ *    (string type only), matching the §5.1 rule 7 pattern.
+ */
+function validateServerUrlOpt(opts?: { serverUrl?: string }): { serverUrl?: string } {
+  const { serverUrl } = opts ?? {};
+  if (serverUrl === undefined) return {};
+
+  if (typeof serverUrl !== 'string') {
+    throwFormat('MALFORMED', 'serverUrl must be a string');
+  }
+  if (serverUrl.length === 0) {
+    throwFormat('MALFORMED', 'serverUrl must not be empty');
+  }
+  if (/\s/.test(serverUrl)) {
+    throwFormat(
+      'MALFORMED',
+      'serverUrl must not contain whitespace (space, tab, newline, NBSP or any other \\s character)'
+    );
+  }
+  if (serverUrl.length > MAX_SERVER_URL_LENGTH) {
+    throwFormat('MALFORMED', `serverUrl exceeds the maximum length of ${MAX_SERVER_URL_LENGTH} characters`);
+  }
+  let url: URL;
+  try {
+    url = new URL(serverUrl);
+  } catch {
+    throwFormat('MALFORMED', 'serverUrl is not an absolute URL');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throwFormat('MALFORMED', 'serverUrl must use the http or https scheme');
+  }
+
+  return { serverUrl };
+}
+
+/**
  * A parent-signed statement binding a derived child key to a name and a
  * grant. Chains of attestations (`Identity → Handle → SubHandle`) allow
  * any third party to verify sessions offline using only the root public
@@ -367,7 +430,7 @@ export class Attestation {
       throwFormat('MALFORMED', `jti exceeds the maximum length of ${MAX_JTI_LENGTH} characters`);
     }
 
-    // v1 optional extensions (§5.1) — decode tolerance: when present,
+    // v1 optional extensions (§5.1/§5.2) — decode tolerance: when present,
     // the fields must be strings; pairing, grammar and on-curve checks
     // are deliberately NOT repeated at decode. A verifier that does not
     // implement the extension MUST NOT reject tokens carrying it — the
@@ -380,6 +443,9 @@ export class Attestation {
     }
     if (payload.subjectWalletPath !== undefined && typeof payload.subjectWalletPath !== 'string') {
       throwFormat('MALFORMED', 'Invalid field: subjectWalletPath');
+    }
+    if (payload.serverUrl !== undefined && typeof payload.serverUrl !== 'string') {
+      throwFormat('MALFORMED', 'Invalid field: serverUrl');
     }
 
     return payload;
@@ -468,8 +534,10 @@ export class Attestation {
    *   registered for the chain, the address must pass
    *   `adapter.isValidAddress()` (fail-closed). `subjectWallet` is a
    *   property of the attested entity, not of the grant; rules 1–5 are
-   *   enforced by `validateWalletOpts` in this module. x402 metadata
-   *   belongs to `PaymentRequest.extra`, not here.
+   *   enforced by `validateWalletOpts` in this module. The optional
+   *   `serverUrl` extension (§5.2) closes the canonical tail after the
+   *   wallet fields and is validated by `validateServerUrlOpt`.
+   *   x402 metadata belongs to `PaymentRequest.extra`, not here.
    * @returns The attestation with `payload`, `token` and `jti` accessors.
    * @throws {AttestationError} `MALFORMED`/`FORMAT` if the grant is
    *   structurally invalid (bad scopes/TTL/audiences or a wildcard
@@ -493,6 +561,7 @@ export class Attestation {
     opts?: {
       ttlSeconds?: number; expiresAt?: number; jti?: string; now?: number;
       subjectWallet?: string; subjectWalletChain?: string; subjectWalletPath?: string;
+      serverUrl?: string;
     }
   ): Promise<Attestation> {
     if (typeof (signer as Signer | undefined)?.sign !== 'function') {
@@ -546,6 +615,10 @@ export class Attestation {
     // least one wallet field is present.
     const walletFields = validateWalletOpts(opts);
 
+    // Validate the v1 optional serverUrl extension (§5.2): structural
+    // checks precede URL grammar, mirroring the wallet-field order.
+    const serverUrlField = validateServerUrlOpt(opts);
+
     const now = opts?.now ?? Math.floor(Date.now() / 1000);
     const exp = opts?.expiresAt ?? (now + (opts?.ttlSeconds ?? 31536000));
     const jti = opts?.jti ?? randomUUID();
@@ -576,6 +649,12 @@ export class Attestation {
       if (walletFields.subjectWalletPath !== undefined) {
         payload.subjectWalletPath = walletFields.subjectWalletPath;
       }
+    }
+
+    // v1 optional serverUrl extension (§5.2): independent of the wallet
+    // fields and always closes the canonical tail; absent → omitted.
+    if (serverUrlField.serverUrl !== undefined) {
+      payload.serverUrl = serverUrlField.serverUrl;
     }
 
     const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
