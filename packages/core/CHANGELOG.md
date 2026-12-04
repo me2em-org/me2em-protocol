@@ -1,5 +1,68 @@
 # Changelog
 
+## [1.0.0-rc.11] — 2026-12-04
+
+Two additive optional attestation extensions ship in one release batch:
+`serviceEndpoint` (§5.2) — already on `develop` since `1173149` but
+**never published** (npm `rc.10` predates the commit and silently drops
+the field) — and the new `issuer` (§5.3). Both follow the §5.1
+wallet-extension pattern: options (not grant), canonical tail,
+omit-if-undefined, strict structural + grammar checks at issue,
+string-tolerant decode. Field names use protocol vocabulary, not
+application names: `issuer` matches the JWT/VC/OAuth issuer semantics,
+`serviceEndpoint` follows the W3C DID Core `serviceEndpoint` concept —
+where the subject's service is reachable, without committing the name
+to URL-or-server specifics (the §5.2 grammar still requires an absolute
+`http`/`https` URL for v1). Nothing under the interim names
+(`serverUrl`/`issuerId`) was ever published, so no aliases are needed.
+
+### Added
+- **`issuer` — issuing-platform anchor (§5.3).** `Attestation.issue`
+  opts gains `issuer?: string`; the payload tail grows to
+  `…, jti, subjectWallet, subjectWalletChain, subjectWalletPath,
+  serviceEndpoint, issuer`. The value is `<platform>@<rootFingerprint>`:
+  exactly one `@`; platform 1–80 characters; fingerprint exactly 43
+  unpadded base64url characters — the `b64url(SHA-256(rootPub))` form
+  (e.g. `we2em.com@47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU`).
+  Structural checks (non-empty string, no `\s`, ≤ 256 characters)
+  precede the grammar at issue time (`validateIssuerOpt`, distinct
+  `MALFORMED`/`FORMAT` messages); decode enforces string type only.
+  `validateIssuerOpt` runs after the wallet and `serviceEndpoint`
+  fields (§5.1/§5.2) and the field emits last. Normative text:
+  `specs/v1.0.md` §5.3 (six rules, mirroring §5.2).
+- **`serviceEndpoint` — deployment endpoint (§5.2, first publish).**
+  Optional absolute `http`/`https` URL of the service the subject
+  operates for `subjectName`, emitted after the wallet fields;
+  structural checks (non-empty, no whitespace, ≤ 512 characters — the
+  whitespace rule precedes URL parsing) then absolute-URL +
+  `http`/`https` grammar at issue time (`validateServiceEndpointOpt`);
+  decode enforces string type only. Already reviewed and pinned by
+  tests on `develop`; this is the first npm release carrying it.
+  Normative text: `specs/v1.0.md` §5.2.
+- **Issue-time payload bound (§4 hardening).** `Attestation.issue` now
+  rejects any payload over 2048 bytes (`ATTESTATION_MAX_PAYLOAD`)
+  **before signing**. Previously the bound was enforced only at decode
+  (`parseToken`), so an issuer could mint a signed token nobody — not
+  even itself — could decode: the per-field limits of §5 do not
+  guarantee the aggregate (scopes are issuer-defined and unbounded).
+  `MALFORMED`/`FORMAT` with a distinct message; oversized issuance was
+  never valid, so this tightens behavior without a compatibility
+  concern.
+
+### Notes
+- Strictly additive (§12.1): tokens without the new fields are
+  byte-identical to the previous format; `typ` remains
+  `me2em/attestation/v1`; no existing field, key order, limit or
+  derivation formula changes. Golden vectors untouched (§5.2
+  precedent) — the extensions and the payload bound are exercised by
+  the `test/attestation.spec.ts` blocks (`serviceEndpoint in issue
+  (§5.2)`, `issuer in issue (§5.3)`, `aggregate payload limit (§4)`),
+  not by new vector rows.
+- Consumers on npm `rc.10`: `serviceEndpoint` reaches the registry with
+  this release. `rc.10` decode tolerates the unknown payload field (the
+  bytes are signature-covered), but §5.2-dependent verification —
+  reading the endpoint from the attestation — requires rc.11 or newer.
+
 ## [1.0.0-rc.10] — 2026-11-24
 
 Session lineage (`sid`, BL-06) — the additive core change that makes a

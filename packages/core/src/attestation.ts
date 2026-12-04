@@ -18,6 +18,29 @@ export const ATTESTATION_MAX_PAYLOAD = 2048;
 /** Maximum accepted length of an attestation `jti` (hardening, PR-7). */
 const MAX_JTI_LENGTH = 256;
 
+/**
+ * Maximum accepted length of the optional `serviceEndpoint` extension (§5.2).
+ * `parseToken` rejects payloads over {@link ATTESTATION_MAX_PAYLOAD} at
+ * decode, so issuance must enforce its own bound — a longer URL would
+ * produce a token the issuer itself cannot decode.
+ */
+const MAX_SERVICE_ENDPOINT_LENGTH = 512;
+
+/**
+ * Maximum accepted length of the optional `issuer` extension (§5.3).
+ * `parseToken` rejects payloads over {@link ATTESTATION_MAX_PAYLOAD} at
+ * decode, so issuance must enforce its own bound — a longer value would
+ * produce a token the issuer itself cannot decode.
+ */
+const MAX_ISSUER_ID_LENGTH = 256;
+
+/**
+ * Maximum length of the `<platform>` part of the optional `issuer`
+ * extension (§5.3) — the segment before the single `@` separator
+ * (e.g. `we2em.com` in `we2em.com@<rootFingerprint>`).
+ */
+const MAX_ISSUER_PLATFORM_LENGTH = 80;
+
 export interface AttestationGrant {
   /**
    * Audiences the subject may create sessions for.
@@ -62,6 +85,24 @@ export interface AttestationPayload {
   subjectWallet?: string;
   subjectWalletChain?: string;
   subjectWalletPath?: string;
+  /**
+   * v1 optional extension (specs/v1.0.md §5.2) — absolute `http`/`https`
+   * URL of the service the subject operates for `subjectName`. Closes
+   * the canonical tail (`…, subjectWalletPath, serviceEndpoint`), is
+   * independent of the wallet fields, and follows the same
+   * omit-if-undefined rule; decode tolerates any string value.
+   */
+  serviceEndpoint?: string;
+  /**
+   * v1 optional extension (specs/v1.0.md §5.3) — identity of the issuing
+   * platform and its root trust anchor, `<platform>@<rootFingerprint>`
+   * where the fingerprint is 43 unpadded base64url characters
+   * (`b64url(SHA-256(rootPub))`). Closes the canonical tail
+   * (`…, subjectWalletPath, serviceEndpoint, issuer`) and follows the same
+   * omit-if-undefined rule; the `<platform>@<fingerprint>` grammar is
+   * enforced at issue time only — decode tolerates any string value.
+   */
+  issuer?: string;
 }
 
 function throwFormat(code: AttestationErrorCode, msg: string): never {
@@ -228,6 +269,108 @@ function validateWalletOpts(
 }
 
 /**
+ * Validates the v1 optional `serviceEndpoint` extension (§5.2) passed in
+ * `Attestation.issue` opts. Returns `{}` when absent; otherwise the
+ * checks run in normative order, each failing with a distinct
+ * `MALFORMED`/`FORMAT` message:
+ *
+ * 1. Structural — a non-empty string without any whitespace character
+ *    (the full `\s` class) of at most {@link MAX_SERVICE_ENDPOINT_LENGTH}
+ *    characters. The whitespace rule precedes URL parsing because the
+ *    WHATWG URL parser silently strips tabs and newlines — a raw `"\n"`
+ *    must fail structurally, not turn into a "valid" URL.
+ * 2. Grammar — MUST parse as an absolute URL (`new URL` without a base)
+ *    and MUST use the `http` or `https` scheme. Decode stays tolerant
+ *    (string type only), matching the §5.1 rule 7 pattern.
+ */
+function validateServiceEndpointOpt(opts?: { serviceEndpoint?: string }): { serviceEndpoint?: string } {
+  const { serviceEndpoint } = opts ?? {};
+  if (serviceEndpoint === undefined) return {};
+
+  if (typeof serviceEndpoint !== 'string') {
+    throwFormat('MALFORMED', 'serviceEndpoint must be a string');
+  }
+  if (serviceEndpoint.length === 0) {
+    throwFormat('MALFORMED', 'serviceEndpoint must not be empty');
+  }
+  if (/\s/.test(serviceEndpoint)) {
+    throwFormat(
+      'MALFORMED',
+      'serviceEndpoint must not contain whitespace (space, tab, newline, NBSP or any other \\s character)'
+    );
+  }
+  if (serviceEndpoint.length > MAX_SERVICE_ENDPOINT_LENGTH) {
+    throwFormat('MALFORMED', `serviceEndpoint exceeds the maximum length of ${MAX_SERVICE_ENDPOINT_LENGTH} characters`);
+  }
+  let url: URL;
+  try {
+    url = new URL(serviceEndpoint);
+  } catch {
+    throwFormat('MALFORMED', 'serviceEndpoint is not an absolute URL');
+  }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throwFormat('MALFORMED', 'serviceEndpoint must use the http or https scheme');
+  }
+
+  return { serviceEndpoint };
+}
+
+/**
+ * Validates the v1 optional `issuer` extension (§5.3) passed in
+ * `Attestation.issue` opts. Returns `{}` when absent; otherwise the
+ * checks run in normative order, each failing with a distinct
+ * `MALFORMED`/`FORMAT` message:
+ *
+ * 1. Structural — a non-empty string without any whitespace character
+ *    (the full `\s` class) of at most {@link MAX_ISSUER_ID_LENGTH}
+ *    characters.
+ * 2. Grammar — exactly one `@` separator splitting the value into
+ *    `<platform>@<fingerprint>`: the platform part is 1–
+ *    {@link MAX_ISSUER_PLATFORM_LENGTH} characters, the fingerprint part
+ *    is exactly 43 unpadded base64url characters
+ *    (`[A-Za-z0-9_-]`, i.e. `b64url(SHA-256(rootPub))`). Decode stays
+ *    tolerant (string type only), matching the §5.2 rule 5 pattern.
+ */
+function validateIssuerOpt(opts?: { issuer?: string }): { issuer?: string } {
+  const { issuer } = opts ?? {};
+  if (issuer === undefined) return {};
+
+  if (typeof issuer !== 'string') {
+    throwFormat('MALFORMED', 'issuer must be a string');
+  }
+  if (issuer.length === 0) {
+    throwFormat('MALFORMED', 'issuer must not be empty');
+  }
+  if (/\s/.test(issuer)) {
+    throwFormat(
+      'MALFORMED',
+      'issuer must not contain whitespace (space, tab, newline, NBSP or any other \\s character)'
+    );
+  }
+  if (issuer.length > MAX_ISSUER_ID_LENGTH) {
+    throwFormat('MALFORMED', `issuer exceeds the maximum length of ${MAX_ISSUER_ID_LENGTH} characters`);
+  }
+  const atCount = issuer.split('@').length - 1;
+  if (atCount !== 1) {
+    throwFormat('MALFORMED', 'issuer must contain exactly one "@" separator');
+  }
+  const at = issuer.indexOf('@');
+  const platform = issuer.slice(0, at);
+  const fingerprint = issuer.slice(at + 1);
+  if (platform.length === 0 || platform.length > MAX_ISSUER_PLATFORM_LENGTH) {
+    throwFormat('MALFORMED', `issuer platform part must be 1-${MAX_ISSUER_PLATFORM_LENGTH} characters`);
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(fingerprint)) {
+    throwFormat(
+      'MALFORMED',
+      'issuer fingerprint part must be exactly 43 unpadded base64url characters (b64url(SHA-256(rootPub)))'
+    );
+  }
+
+  return { issuer };
+}
+
+/**
  * A parent-signed statement binding a derived child key to a name and a
  * grant. Chains of attestations (`Identity → Handle → SubHandle`) allow
  * any third party to verify sessions offline using only the root public
@@ -367,11 +510,11 @@ export class Attestation {
       throwFormat('MALFORMED', `jti exceeds the maximum length of ${MAX_JTI_LENGTH} characters`);
     }
 
-    // v1 optional extensions (§5.1) — decode tolerance: when present,
-    // the fields must be strings; pairing, grammar and on-curve checks
-    // are deliberately NOT repeated at decode. A verifier that does not
-    // implement the extension MUST NOT reject tokens carrying it — the
-    // fields are payload bytes covered by the signature (§4).
+    // v1 optional extensions (§5.1/§5.2/§5.3) — decode tolerance: when
+    // present, the fields must be strings; pairing, grammar and on-curve
+    // checks are deliberately NOT repeated at decode. A verifier that
+    // does not implement an extension MUST NOT reject tokens carrying it
+    // — the fields are payload bytes covered by the signature (§4).
     if (payload.subjectWallet !== undefined && typeof payload.subjectWallet !== 'string') {
       throwFormat('MALFORMED', 'Invalid field: subjectWallet');
     }
@@ -380,6 +523,12 @@ export class Attestation {
     }
     if (payload.subjectWalletPath !== undefined && typeof payload.subjectWalletPath !== 'string') {
       throwFormat('MALFORMED', 'Invalid field: subjectWalletPath');
+    }
+    if (payload.serviceEndpoint !== undefined && typeof payload.serviceEndpoint !== 'string') {
+      throwFormat('MALFORMED', 'Invalid field: serviceEndpoint');
+    }
+    if (payload.issuer !== undefined && typeof payload.issuer !== 'string') {
+      throwFormat('MALFORMED', 'Invalid field: issuer');
     }
 
     return payload;
@@ -468,8 +617,13 @@ export class Attestation {
    *   registered for the chain, the address must pass
    *   `adapter.isValidAddress()` (fail-closed). `subjectWallet` is a
    *   property of the attested entity, not of the grant; rules 1–5 are
-   *   enforced by `validateWalletOpts` in this module. x402 metadata
-   *   belongs to `PaymentRequest.extra`, not here.
+   *   enforced by `validateWalletOpts` in this module. The optional
+   *   `serviceEndpoint` extension (§5.2) closes the canonical tail after the
+   *   wallet fields and is validated by `validateServiceEndpointOpt`. The
+   *   optional `issuer` extension (§5.3) — `<platform>@<fingerprint>`
+   *   — follows `serviceEndpoint` in the canonical tail and is validated by
+   *   `validateIssuerOpt`.
+   *   x402 metadata belongs to `PaymentRequest.extra`, not here.
    * @returns The attestation with `payload`, `token` and `jti` accessors.
    * @throws {AttestationError} `MALFORMED`/`FORMAT` if the grant is
    *   structurally invalid (bad scopes/TTL/audiences or a wildcard
@@ -484,6 +638,16 @@ export class Attestation {
    * const att = await Attestation.issue(rootIdentity, childPub, 'Station-1',
    *   { scopes: ['read'], maxSessionTtl: 3600 }, { ttlSeconds: 600 });
    * ```
+   *
+   * @example
+   * ```ts
+   * // §5.2/§5.3 — deployment endpoint and issuing-platform anchor:
+   * // the fingerprint is b64url(SHA-256(rootPub)), 43 base64url chars.
+   * const dcc = await Attestation.issue(notaryHandle, buyerPub, 'epam',
+   *   { scopes: ['we2em:domain:control'], maxSessionTtl: 3600 },
+   *   { serviceEndpoint: 'https://api.example',
+   *     issuer: 'we2em.com@47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU' });
+   * ```
    */
   static async issue(
     signer: Signer,
@@ -493,6 +657,8 @@ export class Attestation {
     opts?: {
       ttlSeconds?: number; expiresAt?: number; jti?: string; now?: number;
       subjectWallet?: string; subjectWalletChain?: string; subjectWalletPath?: string;
+      serviceEndpoint?: string;
+      issuer?: string;
     }
   ): Promise<Attestation> {
     if (typeof (signer as Signer | undefined)?.sign !== 'function') {
@@ -546,6 +712,14 @@ export class Attestation {
     // least one wallet field is present.
     const walletFields = validateWalletOpts(opts);
 
+    // Validate the v1 optional serviceEndpoint extension (§5.2): structural
+    // checks precede URL grammar, mirroring the wallet-field order.
+    const serviceEndpointField = validateServiceEndpointOpt(opts);
+
+    // Validate the v1 optional issuer extension (§5.3): structural
+    // checks precede the <platform>@<fingerprint> grammar.
+    const issuerField = validateIssuerOpt(opts);
+
     const now = opts?.now ?? Math.floor(Date.now() / 1000);
     const exp = opts?.expiresAt ?? (now + (opts?.ttlSeconds ?? 31536000));
     const jti = opts?.jti ?? randomUUID();
@@ -578,7 +752,31 @@ export class Attestation {
       }
     }
 
+    // v1 optional serviceEndpoint extension (§5.2): independent of the wallet
+    // fields and always closes the canonical tail; absent → omitted.
+    if (serviceEndpointField.serviceEndpoint !== undefined) {
+      payload.serviceEndpoint = serviceEndpointField.serviceEndpoint;
+    }
+
+    // v1 optional issuer extension (§5.3): closes the canonical tail
+    // after serviceEndpoint; absent → omitted.
+    if (issuerField.issuer !== undefined) {
+      payload.issuer = issuerField.issuer;
+    }
+
     const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
+
+    // Aggregate bound (§4): parseToken rejects payloads over
+    // ATTESTATION_MAX_PAYLOAD at decode, so issuance must fail closed
+    // before signing — the per-field limits of §5 do not guarantee the
+    // aggregate (scopes are issuer-defined and unbounded).
+    if (payloadBytes.length > ATTESTATION_MAX_PAYLOAD) {
+      throwFormat(
+        'MALFORMED',
+        `Attestation payload exceeds the maximum size of ${ATTESTATION_MAX_PAYLOAD} bytes`
+      );
+    }
+
     const signature = await signer.sign(payloadBytes);
     const payloadB64 = base64urlEncode(payloadBytes);
     const signatureB64 = base64urlEncode(signature);
