@@ -775,3 +775,118 @@ describe('Attestation: serverUrl in issue (v1 optional extension §5.2)', () => 
     expectAttestationErrorSync(() => Attestation.decode(tampered), 'MALFORMED', 'FORMAT');
   });
 });
+
+describe('Attestation: issuerId in issue (v1 optional extension §5.3)', () => {
+  const grant = { scopes: ['read'], maxSessionTtl: 3600 };
+  // b64url(SHA-256(<32 bytes>)) — 43 unpadded base64url characters.
+  const GOOD_FP = '47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU';
+  const GOOD_ISSUER_ID = `we2em.com@${GOOD_FP}`;
+
+  const issueWith = (opts: Record<string, string | undefined>): Promise<Attestation> => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    return Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test',
+      grant,
+      { jti: 'issuer-id-opts', now: 1700000000, ttlSeconds: 3600, ...opts }
+    );
+  };
+
+  it('issuerId alone → ok, closes the canonical tail', async () => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    const att = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', grant,
+      { jti: 'issuer-id-opts', now: 1700000000, ttlSeconds: 3600,
+        issuerId: GOOD_ISSUER_ID }
+    );
+    expect(att.payload.issuerId).toBe(GOOD_ISSUER_ID);
+    expect(Object.keys(att.payload).slice(-1)).toEqual(['issuerId']);
+    await expect(Attestation.verifySignature(att.token, signerPub)).resolves.toBe(true);
+  });
+
+  it('issuerId with wallet + serverUrl fields → emitted after serverUrl', async () => {
+    const att = await issueWith({
+      subjectWallet: 'GoodSolanaDevnetAddress',
+      subjectWalletChain: 'solana:devnet',
+      subjectWalletPath: "m/44'/501'/0'/0'",
+      serverUrl: 'https://api.epam.com',
+      issuerId: GOOD_ISSUER_ID,
+    });
+    expect(Object.keys(att.payload).slice(-5)).toEqual(
+      ['subjectWallet', 'subjectWalletChain', 'subjectWalletPath', 'serverUrl', 'issuerId']
+    );
+  });
+
+  it('byte-identity: the same inputs without issuerId emit no tail field', async () => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    const base = { scopes: ['read'], maxSessionTtl: 3600 };
+    const plain = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', base,
+      { jti: 'same', now: 1700000000, ttlSeconds: 3600 }
+    );
+    const withUndefinedIssuerId = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', base,
+      { jti: 'same', now: 1700000000, ttlSeconds: 3600, issuerId: undefined }
+    );
+    expect(withUndefinedIssuerId.token).toBe(plain.token);
+    expect(Object.keys(plain.payload)).not.toContain('issuerId');
+  });
+
+  it('structural rejections: empty, whitespace (space run, NBSP, newline), over 256 chars', async () => {
+    for (const bad of ['', ' ', 'a b', '\u00a0', 'a\nb', `${'a'.repeat(80)}@${GOOD_FP}${'a'.repeat(200)}`]) {
+      await expectAttestationError(
+        issueWith({ issuerId: bad }),
+        'MALFORMED', 'FORMAT'
+      );
+    }
+  });
+
+  it('grammar rejections: no/extra "@", empty/long platform, wrong fingerprint length or charset', async () => {
+    for (const bad of [
+      'we2em.com',                                  // no separator
+      `we2em.com@${GOOD_FP}@extra`,                 // two separators
+      `@${GOOD_FP}`,                                // empty platform
+      `${'a'.repeat(81)}@${GOOD_FP}`,               // platform over 80
+      `we2em.com@${GOOD_FP.slice(0, 42)}`,          // fingerprint: 42 chars
+      `we2em.com@${GOOD_FP}a`,                      // fingerprint: 44 chars
+      `we2em.com@${'='.repeat(43)}`,                // fingerprint: invalid charset
+      `we2em.com@${'/'.repeat(43)}`,                // fingerprint: base64, not base64url
+    ]) {
+      await expectAttestationError(
+        issueWith({ issuerId: bad }),
+        'MALFORMED', 'FORMAT'
+      );
+    }
+  });
+
+  it('decode tolerates a non-canonical issuerId (string type only — §5.3 rule 5)', () => {
+    const payload = {
+      typ: ATTESTATION_TYPE,
+      subjectName: 'test',
+      subjectId: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA',
+      grant: { scopes: ['read'], maxSessionTtl: 3600 },
+      iat: 1700000000,
+      exp: 1700003600,
+      jti: 'decode-tolerance',
+      issuerId: 'not-an-issuer-id',
+    };
+    const payloadB64 = base64urlEncode(new TextEncoder().encode(JSON.stringify(payload)));
+    const token = `${payloadB64}.${base64urlEncode(new Uint8Array(64))}`;
+    const decoded = Attestation.decode(token);
+    expect(decoded.issuerId).toBe('not-an-issuer-id');
+  });
+
+  it('decode rejects a non-string issuerId → MALFORMED/FORMAT', async () => {
+    const signerKey = crypto.getRandomValues(new Uint8Array(32));
+    const signerPub = ed25519.getPublicKey(signerKey);
+    const att = await Attestation.issue(
+      signerFromKey(signerKey), signerPub, 'test', grant,
+      { jti: 'decode-type', now: 1700000000, ttlSeconds: 3600,
+        issuerId: GOOD_ISSUER_ID }
+    );
+    const tampered = tamperPayload(att.token, (p) => { p.issuerId = 42; });
+    expectAttestationErrorSync(() => Attestation.decode(tampered), 'MALFORMED', 'FORMAT');
+  });
+});

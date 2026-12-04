@@ -1,5 +1,52 @@
 # Changelog
 
+## [1.0.0-rc.11] — 2026-12-04
+
+Two additive optional attestation extensions ship in one release batch:
+`serverUrl` (§5.2) — already on `develop` since `1173149` but **never
+published** (npm `rc.10` predates the commit and silently drops the
+field) — and the new `issuerId` (§5.3). Both follow the §5.1
+wallet-extension pattern: options (not grant), canonical tail,
+omit-if-undefined, strict structural + grammar checks at issue,
+string-tolerant decode.
+
+### Added
+- **`issuerId` — issuing-platform anchor (§5.3).** `Attestation.issue`
+  opts gains `issuerId?: string`; the payload tail grows to
+  `…, jti, subjectWallet, subjectWalletChain, subjectWalletPath,
+  serverUrl, issuerId`. The value is `<platform>@<rootFingerprint>`:
+  exactly one `@`; platform 1–80 characters; fingerprint exactly 43
+  unpadded base64url characters — the `b64url(SHA-256(rootPub))` form
+  (e.g. `we2em.com@47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU`).
+  Structural checks (non-empty string, no `\s`, ≤ 256 characters)
+  precede the grammar at issue time (`validateIssuerIdOpt`, distinct
+  `MALFORMED`/`FORMAT` messages); decode enforces string type only.
+  `validateIssuerIdOpt` runs after the wallet and `serverUrl` fields
+  (§5.1/§5.2) and the field emits last. Normative text:
+  `specs/v1.0.md` §5.3 (six rules, mirroring §5.2).
+- **`serverUrl` — deployment endpoint (§5.2, first publish).** Optional
+  absolute `http`/`https` URL of the service the subject operates for
+  `subjectName`, emitted after the wallet fields; structural checks
+  (non-empty, no whitespace, ≤ 512 characters — the whitespace rule
+  precedes URL parsing) then absolute-URL + `http`/`https` grammar at
+  issue time (`validateServerUrlOpt`); decode enforces string type
+  only. Already reviewed and pinned by tests on `develop`; this is the
+  first npm release carrying it. Normative text: `specs/v1.0.md` §5.2.
+
+### Notes
+- Strictly additive (§12.1): tokens without the new fields are
+  byte-identical to the previous format; `typ` remains
+  `me2em/attestation/v1`; no existing field, key order, limit or
+  derivation formula changes. Golden vectors untouched (§5.2
+  precedent) — both extensions are exercised by the
+  `test/attestation.spec.ts` blocks
+  (`serverUrl in issue (§5.2)`, `issuerId in issue (§5.3)`), not by new
+  vector rows.
+- Consumers on npm `rc.10`: `serverUrl` reaches the registry with this
+  release. `rc.10` decode tolerates the unknown payload field (the
+  bytes are signature-covered), but §5.2-dependent verification —
+  reading the endpoint from the attestation — requires rc.11 or newer.
+
 ## [1.0.0-rc.10] — 2026-11-24
 
 Session lineage (`sid`, BL-06) — the additive core change that makes a

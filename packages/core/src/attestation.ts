@@ -26,6 +26,21 @@ const MAX_JTI_LENGTH = 256;
  */
 const MAX_SERVER_URL_LENGTH = 512;
 
+/**
+ * Maximum accepted length of the optional `issuerId` extension (§5.3).
+ * `parseToken` rejects payloads over {@link ATTESTATION_MAX_PAYLOAD} at
+ * decode, so issuance must enforce its own bound — a longer value would
+ * produce a token the issuer itself cannot decode.
+ */
+const MAX_ISSUER_ID_LENGTH = 256;
+
+/**
+ * Maximum length of the `<platform>` part of the optional `issuerId`
+ * extension (§5.3) — the segment before the single `@` separator
+ * (e.g. `we2em.com` in `we2em.com@<rootFingerprint>`).
+ */
+const MAX_ISSUER_PLATFORM_LENGTH = 80;
+
 export interface AttestationGrant {
   /**
    * Audiences the subject may create sessions for.
@@ -78,6 +93,16 @@ export interface AttestationPayload {
    * omit-if-undefined rule; decode tolerates any string value.
    */
   serverUrl?: string;
+  /**
+   * v1 optional extension (specs/v1.0.md §5.3) — identity of the issuing
+   * platform and its root trust anchor, `<platform>@<rootFingerprint>`
+   * where the fingerprint is 43 unpadded base64url characters
+   * (`b64url(SHA-256(rootPub))`). Closes the canonical tail
+   * (`…, subjectWalletPath, serverUrl, issuerId`) and follows the same
+   * omit-if-undefined rule; the `<platform>@<fingerprint>` grammar is
+   * enforced at issue time only — decode tolerates any string value.
+   */
+  issuerId?: string;
 }
 
 function throwFormat(code: AttestationErrorCode, msg: string): never {
@@ -291,6 +316,61 @@ function validateServerUrlOpt(opts?: { serverUrl?: string }): { serverUrl?: stri
 }
 
 /**
+ * Validates the v1 optional `issuerId` extension (§5.3) passed in
+ * `Attestation.issue` opts. Returns `{}` when absent; otherwise the
+ * checks run in normative order, each failing with a distinct
+ * `MALFORMED`/`FORMAT` message:
+ *
+ * 1. Structural — a non-empty string without any whitespace character
+ *    (the full `\s` class) of at most {@link MAX_ISSUER_ID_LENGTH}
+ *    characters.
+ * 2. Grammar — exactly one `@` separator splitting the value into
+ *    `<platform>@<fingerprint>`: the platform part is 1–
+ *    {@link MAX_ISSUER_PLATFORM_LENGTH} characters, the fingerprint part
+ *    is exactly 43 unpadded base64url characters
+ *    (`[A-Za-z0-9_-]`, i.e. `b64url(SHA-256(rootPub))`). Decode stays
+ *    tolerant (string type only), matching the §5.2 rule 5 pattern.
+ */
+function validateIssuerIdOpt(opts?: { issuerId?: string }): { issuerId?: string } {
+  const { issuerId } = opts ?? {};
+  if (issuerId === undefined) return {};
+
+  if (typeof issuerId !== 'string') {
+    throwFormat('MALFORMED', 'issuerId must be a string');
+  }
+  if (issuerId.length === 0) {
+    throwFormat('MALFORMED', 'issuerId must not be empty');
+  }
+  if (/\s/.test(issuerId)) {
+    throwFormat(
+      'MALFORMED',
+      'issuerId must not contain whitespace (space, tab, newline, NBSP or any other \\s character)'
+    );
+  }
+  if (issuerId.length > MAX_ISSUER_ID_LENGTH) {
+    throwFormat('MALFORMED', `issuerId exceeds the maximum length of ${MAX_ISSUER_ID_LENGTH} characters`);
+  }
+  const atCount = issuerId.split('@').length - 1;
+  if (atCount !== 1) {
+    throwFormat('MALFORMED', 'issuerId must contain exactly one "@" separator');
+  }
+  const at = issuerId.indexOf('@');
+  const platform = issuerId.slice(0, at);
+  const fingerprint = issuerId.slice(at + 1);
+  if (platform.length === 0 || platform.length > MAX_ISSUER_PLATFORM_LENGTH) {
+    throwFormat('MALFORMED', `issuerId platform part must be 1-${MAX_ISSUER_PLATFORM_LENGTH} characters`);
+  }
+  if (!/^[A-Za-z0-9_-]{43}$/.test(fingerprint)) {
+    throwFormat(
+      'MALFORMED',
+      'issuerId fingerprint part must be exactly 43 unpadded base64url characters (b64url(SHA-256(rootPub)))'
+    );
+  }
+
+  return { issuerId };
+}
+
+/**
  * A parent-signed statement binding a derived child key to a name and a
  * grant. Chains of attestations (`Identity → Handle → SubHandle`) allow
  * any third party to verify sessions offline using only the root public
@@ -430,11 +510,11 @@ export class Attestation {
       throwFormat('MALFORMED', `jti exceeds the maximum length of ${MAX_JTI_LENGTH} characters`);
     }
 
-    // v1 optional extensions (§5.1/§5.2) — decode tolerance: when present,
-    // the fields must be strings; pairing, grammar and on-curve checks
-    // are deliberately NOT repeated at decode. A verifier that does not
-    // implement the extension MUST NOT reject tokens carrying it — the
-    // fields are payload bytes covered by the signature (§4).
+    // v1 optional extensions (§5.1/§5.2/§5.3) — decode tolerance: when
+    // present, the fields must be strings; pairing, grammar and on-curve
+    // checks are deliberately NOT repeated at decode. A verifier that
+    // does not implement an extension MUST NOT reject tokens carrying it
+    // — the fields are payload bytes covered by the signature (§4).
     if (payload.subjectWallet !== undefined && typeof payload.subjectWallet !== 'string') {
       throwFormat('MALFORMED', 'Invalid field: subjectWallet');
     }
@@ -446,6 +526,9 @@ export class Attestation {
     }
     if (payload.serverUrl !== undefined && typeof payload.serverUrl !== 'string') {
       throwFormat('MALFORMED', 'Invalid field: serverUrl');
+    }
+    if (payload.issuerId !== undefined && typeof payload.issuerId !== 'string') {
+      throwFormat('MALFORMED', 'Invalid field: issuerId');
     }
 
     return payload;
@@ -536,7 +619,10 @@ export class Attestation {
    *   property of the attested entity, not of the grant; rules 1–5 are
    *   enforced by `validateWalletOpts` in this module. The optional
    *   `serverUrl` extension (§5.2) closes the canonical tail after the
-   *   wallet fields and is validated by `validateServerUrlOpt`.
+   *   wallet fields and is validated by `validateServerUrlOpt`. The
+   *   optional `issuerId` extension (§5.3) — `<platform>@<fingerprint>`
+   *   — follows `serverUrl` in the canonical tail and is validated by
+   *   `validateIssuerIdOpt`.
    *   x402 metadata belongs to `PaymentRequest.extra`, not here.
    * @returns The attestation with `payload`, `token` and `jti` accessors.
    * @throws {AttestationError} `MALFORMED`/`FORMAT` if the grant is
@@ -552,6 +638,16 @@ export class Attestation {
    * const att = await Attestation.issue(rootIdentity, childPub, 'Station-1',
    *   { scopes: ['read'], maxSessionTtl: 3600 }, { ttlSeconds: 600 });
    * ```
+   *
+   * @example
+   * ```ts
+   * // §5.2/§5.3 — deployment endpoint and issuing-platform anchor:
+   * // the fingerprint is b64url(SHA-256(rootPub)), 43 base64url chars.
+   * const dcc = await Attestation.issue(notaryHandle, buyerPub, 'epam',
+   *   { scopes: ['we2em:domain:control'], maxSessionTtl: 3600 },
+   *   { serverUrl: 'https://api.example',
+   *     issuerId: 'we2em.com@47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU' });
+   * ```
    */
   static async issue(
     signer: Signer,
@@ -562,6 +658,7 @@ export class Attestation {
       ttlSeconds?: number; expiresAt?: number; jti?: string; now?: number;
       subjectWallet?: string; subjectWalletChain?: string; subjectWalletPath?: string;
       serverUrl?: string;
+      issuerId?: string;
     }
   ): Promise<Attestation> {
     if (typeof (signer as Signer | undefined)?.sign !== 'function') {
@@ -619,6 +716,10 @@ export class Attestation {
     // checks precede URL grammar, mirroring the wallet-field order.
     const serverUrlField = validateServerUrlOpt(opts);
 
+    // Validate the v1 optional issuerId extension (§5.3): structural
+    // checks precede the <platform>@<fingerprint> grammar.
+    const issuerIdField = validateIssuerIdOpt(opts);
+
     const now = opts?.now ?? Math.floor(Date.now() / 1000);
     const exp = opts?.expiresAt ?? (now + (opts?.ttlSeconds ?? 31536000));
     const jti = opts?.jti ?? randomUUID();
@@ -655,6 +756,12 @@ export class Attestation {
     // fields and always closes the canonical tail; absent → omitted.
     if (serverUrlField.serverUrl !== undefined) {
       payload.serverUrl = serverUrlField.serverUrl;
+    }
+
+    // v1 optional issuerId extension (§5.3): closes the canonical tail
+    // after serverUrl; absent → omitted.
+    if (issuerIdField.issuerId !== undefined) {
+      payload.issuerId = issuerIdField.issuerId;
     }
 
     const payloadBytes = new TextEncoder().encode(JSON.stringify(payload));
