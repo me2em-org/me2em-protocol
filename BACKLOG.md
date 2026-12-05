@@ -1,10 +1,10 @@
 # Me2eM Protocol — Development Backlog
 
-Baseline: core · react · crypto all at **1.0.0-rc.1** (648 tests =
+Baseline: core **1.0.0-rc.11**, crypto **1.0.0-rc.2**, react **1.0.0-rc.5** (648 tests =
 core 364 · crypto 182 · react 102). tsc/build-docs clean per package.
 The release-candidate line of the LTS program (PR-12); the API stabilizes
 through the `rc.N` line and freezes at `v1.0.0` stable. The original tracking baseline (core 0.7.0-alpha.2 = 438 tests) is history.
-npm (2026-11-03): **@me2em/core 1.0.0-rc.1 published as `latest`** —
+npm (2026-12-05): **@me2em/core 1.0.0-rc.11 published as `latest`** —
 tag `v1.0.0-rc.1` on the publish source `9bcf0f3`; verified by
 dist-tags and a clean-install consumer smoke (all four core exports).
 **@me2em/crypto 1.0.0-rc.1 published as `latest`** the same day —
@@ -636,10 +636,10 @@ quotes in this entry are intentional).
 
 | Layer | Package | Status |
 |---|---|---|
-| 0 — primitives | `@me2em/core` | ✅ rc (1.0.0-rc.1) — published as npm `latest` (DR-6) |
+| 0 — primitives | `@me2em/core` | ✅ rc (1.0.0-rc.11) — published as npm `latest` (DR-6) |
 | 1 — react bindings | `@me2em/react` | ✅ alpha (0.1.0-alpha.2) |
 | 2 — protocol mechanisms | `@me2em/crypto` | ✅ rc (1.0.0-rc.1) — published as npm `latest` |
-| 2 — protocol mechanisms | `@me2em/pact` | ✅ rc (1.0.0-rc.4) — BL-58: incremental verification (Б2 closed), golden vectors, rosterDigest |
+| 2 — protocol mechanisms | `@me2em/pact` | ✅ rc (1.0.0-rc.5) — BL-58: incremental verification (Б2 closed), golden vectors, rosterDigest |
 | 3 — verticals | `@me2em/messenger` | planned (BL-29, pilot: BeSafeChat) |
 | 3 — verticals | `@me2em/iot` | deferred (BL-30) |
 

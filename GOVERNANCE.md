@@ -3,7 +3,7 @@
 > This document describes how decisions are made in the Me2eM open-source project.
 
 **Version**: 1.0  
-**Last Updated**: May 2026  
+**Last Updated**: December 2026  
 **Scope**: All repositories under `github.com/me2em-org`
 
 ---
