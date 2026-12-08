@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Sync root toolchain (develop `a486b28` follow-up): unify `typescript` specifier to `^5.6` (was `^5.6.0`; resolved 5.6.3 unchanged); add `engines.pnpm` (`>=10.11.1`) alongside `engines.node`.
+
 All notable changes to `@me2em/crypto` are documented here. The package
 previously had no changelog (flagged in the PR-4 review); this file is
 created as part of the PR-12 docs consolidation, retroactively covering

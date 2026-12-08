@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Sync root toolchain (develop `a486b28` follow-up): add `engines.pnpm` (`>=10.11.1`) alongside `engines.node`.
+
 ## [1.0.0-rc.5] — 2026-11-24
 
 Subpath exports for real delivery (BL-58 follow-up decision, 2026-11-24):

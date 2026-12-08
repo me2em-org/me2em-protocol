@@ -360,6 +360,27 @@ development, not part of the shipped API contract.
   fixed seed per test for determinism). Non-blocking for rc.3 (mocks
   work); test realism only.
 
+- **BL-60 · open · build-docs broken — typedoc 0.28.20 × minimatch 11.x.**
+  Surfaced 2026-12-08 by `pnpm -r --filter './packages/*' run build-docs`
+  during the develop actualization sweep (a486b28 follow-up). typedoc
+  0.28.20 calls `minimatch.matchOne`, which was removed in minimatch 11.x.
+  The workspace override `minimatch: ^11.0.1` (pnpm-workspace.yaml) wins
+  over the scoped `typedoc>minimatch: ^10.2.5` — the lockfile resolves
+  only `minimatch@11.0.10`, so typedoc loads 11.x and crashes
+  (`TypeError: mini.matchOne is not a function`). Pre-existing on develop
+  (reproduced with the actualization edits stashed). Not caused by the
+  TS / @scure/bip39 / engines actualization. Fix: make the scoped override
+  effective (pin typedoc's minimatch to 10.x) or exempt typedoc's subtree
+  from the workspace-wide minimatch override. Blocks `build-docs` / typedoc
+  generation until fixed; build / typecheck / lint / test stay green.
+- **BL-61 · open · @noble/hashes major drift (non-breaking, defer).**
+  core declares `@noble/hashes: ^2.2.0`, crypto declares `^1.8.0` (different
+  majors; `@noble/curves` already matches at `^1.8.1`). Non-breaking:
+  `pnpm -r typecheck` is green after build (verified 2026-12-08, 1243 tests
+  passed). Align both packages on one major in a future coordinated bump —
+  investigate whether crypto re-exports core hash types (if so, align on
+  `^2.x` and migrate crypto's call sites).
+
 ## P3 — Protocol Extensions (0.8+)
 
 - **BL-40 · open · Dedicated token-vault derivation path (potential

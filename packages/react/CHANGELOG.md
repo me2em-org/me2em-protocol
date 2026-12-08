@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Sync root toolchain (develop `a486b28` follow-up): unify `typescript` specifier to `^5.6` (was `^5.6.0`; resolved 5.6.3 unchanged); add `engines.pnpm` (`>=10.11.1`) alongside `engines.node`.
+
 ## [1.0.0-rc.5] — 2026-11-24
 
 Session lineage threading (BL-06) — pairs with `@me2em/core` 1.0.0-rc.10.
