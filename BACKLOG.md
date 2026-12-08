@@ -360,19 +360,23 @@ development, not part of the shipped API contract.
   fixed seed per test for determinism). Non-blocking for rc.3 (mocks
   work); test realism only.
 
-- **BL-60 · open · build-docs broken — typedoc 0.28.20 × minimatch 11.x.**
+- **BL-60 · done · build-docs broken — typedoc 0.28.20 × minimatch 11.x.**
   Surfaced 2026-12-08 by `pnpm -r --filter './packages/*' run build-docs`
-  during the develop actualization sweep (a486b28 follow-up). typedoc
-  0.28.20 calls `minimatch.matchOne`, which was removed in minimatch 11.x.
-  The workspace override `minimatch: ^11.0.1` (pnpm-workspace.yaml) wins
-  over the scoped `typedoc>minimatch: ^10.2.5` — the lockfile resolves
-  only `minimatch@11.0.10`, so typedoc loads 11.x and crashes
-  (`TypeError: mini.matchOne is not a function`). Pre-existing on develop
-  (reproduced with the actualization edits stashed). Not caused by the
-  TS / @scure/bip39 / engines actualization. Fix: make the scoped override
-  effective (pin typedoc's minimatch to 10.x) or exempt typedoc's subtree
-  from the workspace-wide minimatch override. Blocks `build-docs` / typedoc
-  generation until fixed; build / typecheck / lint / test stay green.
+  during the develop actualization sweep (a486b28 follow-up). Root cause:
+  overrides were split between `pnpm-workspace.yaml` and root `package.json`
+  `pnpm.overrides` (two sources, both carrying a global `minimatch` entry),
+  so the scoped `typedoc>minimatch: ^10.2.5` never took effect — typedoc
+  resolved to minimatch 11.x and crashed (`TypeError: mini.matchOne is not
+  a function`; `matchOne` was removed in minimatch 11.x). Fix (2026-12-08):
+  consolidated ALL overrides into `pnpm-workspace.yaml` (single source,
+  pnpm 10 convention) and removed `pnpm.overrides` from root `package.json`.
+  typedoc now resolves to `minimatch@10.2.6` (scoped override effective);
+  every other minimatch consumer stays on `minimatch@11.0.10`. Verified:
+  `pnpm -r build-docs` green for all 6 packages (typedoc HTML generated);
+  build / typecheck / lint / test green (1243 tests); the CI gate
+  `pnpm audit --prod --audit-level high` stays clean. Trade-off: 2 moderate
+  dev-only minimatch advisories now surface on the `.>typedoc>minimatch`
+  path (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) — accepted, see BL-62.
 - **BL-61 · open · @noble/hashes major drift (non-breaking, defer).**
   core declares `@noble/hashes: ^2.2.0`, crypto declares `^1.8.0` (different
   majors; `@noble/curves` already matches at `^1.8.1`). Non-breaking:
@@ -380,6 +384,20 @@ development, not part of the shipped API contract.
   passed). Align both packages on one major in a future coordinated bump —
   investigate whether crypto re-exports core hash types (if so, align on
   `^2.x` and migrate crypto's call sites).
+
+- **BL-62 · open · Accepted dev-only minimatch 10.x vulns in typedoc subtree.**
+  Consolidating overrides (BL-60 fix) made the scoped `typedoc>minimatch:
+  ^10.2.5` effective, so typedoc 0.28.20 (the latest release, which requires
+  minimatch ^10.2.5) now resolves to `minimatch@10.2.6`. minimatch 10.x
+  carries 2 moderate advisories — GHSA-g3hv-75wg-m249 (DoS via globparts
+  amplification, patched >=11.0.1) and GHSA-c859-jr93-m5j4 (`minimatch.escape`
+  output mismatch, patched >=11.0.8). There is NO safe minimatch 10.x (both
+  patch only in 11.x), and minimatch 11.x breaks typedoc 0.28.20 (`matchOne`
+  removed). Accepted (2026-12-08): the path is `.>typedoc>minimatch` —
+  dev-only (typedoc runs `build-docs` over the repo's own sources, no
+  untrusted glob input); `pnpm audit --prod` is clean and the CI gate
+  `--prod --audit-level high` passes. Re-evaluate when typedoc ships a
+  release that supports minimatch 11.x (or migrate off typedoc).
 
 ## P3 — Protocol Extensions (0.8+)
 

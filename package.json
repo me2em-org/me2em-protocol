@@ -14,14 +14,6 @@
     "pnpm": ">=10.11.1"
   },
   "packageManager": "pnpm@10.11.1",
-  "pnpm": {
-    "overrides": {
-      "ws": ">=8.23.0",
-      "cross-spawn": ">=7.1.1",
-      "minimatch": ">=11.0.8",
-      "esbuild": ">=0.28.1"
-    }
-  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "eslint": "^10.9.1",
