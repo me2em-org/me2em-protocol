@@ -280,6 +280,9 @@ and pure guards only.
 ### Changed
 - **Breaking:** none (documentation-only). Docs: freeze policy revised — rc
   line is not frozen, API freezes at v1.0.0 (spec §12.1, DR-8).
+- Sync root toolchain (develop `a486b28` follow-up): align `@scure/bip39`
+  specifier to `^1.6.0` (resolved version unchanged at 1.6.0); add
+  `engines.pnpm` (`>=10.11.1`) alongside the existing `engines.node`.
 
 ## [1.0.0-rc.4] — 2026-11-04
 

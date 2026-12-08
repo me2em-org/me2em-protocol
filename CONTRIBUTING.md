@@ -69,6 +69,11 @@ Publishing is manual and performed by the maintainer only. **Always use `pnpm`, 
    # prereleases published after the first stable — never take `latest`:
    pnpm publish --filter @me2em/<pkg> --access public --tag next
    ```
+**Detached HEAD:** if `pnpm publish` fails with `ERR_PNPM_GIT_UNKNOWN_BRANCH` (HEAD is detached from a branch — e.g., publishing from a release tag), verify manually that (a) `git status --short` is empty, (b) HEAD is exactly at the release tag (`git describe --tags --exact-match`), (c) `pnpm pack` includes the expected files. Only then run with `--no-git-checks`:
+
+```bash
+pnpm publish --filter @me2em/<pkg> --access public --tag latest --no-git-checks
+```
 4. **Tag the release:** create the `<pkg>-v<version>` tag (e.g. `react-v1.0.0`) on the merge commit and push it.
 
 ### Version policy

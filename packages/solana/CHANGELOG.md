@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Sync root toolchain (develop `a486b28` follow-up): unify `typescript` specifier to `^5.6` (was `^5.6.0`; resolved 5.6.3 unchanged); add `engines.pnpm` (`>=10.11.1`) alongside `engines.node`.
+
 All notable changes to `@me2em/solana` are documented here. This is the
 first release of the package — the Solana track of the Me2eM payment
 layer.

@@ -1,10 +1,10 @@
 # Me2eM Protocol — Development Backlog
 
-Baseline: core · react · crypto all at **1.0.0-rc.1** (648 tests =
+Baseline: core **1.0.0-rc.11**, crypto **1.0.0-rc.2**, react **1.0.0-rc.5** (648 tests =
 core 364 · crypto 182 · react 102). tsc/build-docs clean per package.
 The release-candidate line of the LTS program (PR-12); the API stabilizes
 through the `rc.N` line and freezes at `v1.0.0` stable. The original tracking baseline (core 0.7.0-alpha.2 = 438 tests) is history.
-npm (2026-11-03): **@me2em/core 1.0.0-rc.1 published as `latest`** —
+npm (2026-12-05): **@me2em/core 1.0.0-rc.11 published as `latest`** —
 tag `v1.0.0-rc.1` on the publish source `9bcf0f3`; verified by
 dist-tags and a clean-install consumer smoke (all four core exports).
 **@me2em/crypto 1.0.0-rc.1 published as `latest`** the same day —
@@ -360,6 +360,45 @@ development, not part of the shipped API contract.
   fixed seed per test for determinism). Non-blocking for rc.3 (mocks
   work); test realism only.
 
+- **BL-60 · done · build-docs broken — typedoc 0.28.20 × minimatch 11.x.**
+  Surfaced 2026-12-08 by `pnpm -r --filter './packages/*' run build-docs`
+  during the develop actualization sweep (a486b28 follow-up). Root cause:
+  overrides were split between `pnpm-workspace.yaml` and root `package.json`
+  `pnpm.overrides` (two sources, both carrying a global `minimatch` entry),
+  so the scoped `typedoc>minimatch: ^10.2.5` never took effect — typedoc
+  resolved to minimatch 11.x and crashed (`TypeError: mini.matchOne is not
+  a function`; `matchOne` was removed in minimatch 11.x). Fix (2026-12-08):
+  consolidated ALL overrides into `pnpm-workspace.yaml` (single source,
+  pnpm 10 convention) and removed `pnpm.overrides` from root `package.json`.
+  typedoc now resolves to `minimatch@10.2.6` (scoped override effective);
+  every other minimatch consumer stays on `minimatch@11.0.10`. Verified:
+  `pnpm -r build-docs` green for all 6 packages (typedoc HTML generated);
+  build / typecheck / lint / test green (1243 tests); the CI gate
+  `pnpm audit --prod --audit-level high` stays clean. Trade-off: 2 moderate
+  dev-only minimatch advisories now surface on the `.>typedoc>minimatch`
+  path (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) — accepted, see BL-62.
+- **BL-61 · open · @noble/hashes major drift (non-breaking, defer).**
+  core declares `@noble/hashes: ^2.2.0`, crypto declares `^1.8.0` (different
+  majors; `@noble/curves` already matches at `^1.8.1`). Non-breaking:
+  `pnpm -r typecheck` is green after build (verified 2026-12-08, 1243 tests
+  passed). Align both packages on one major in a future coordinated bump —
+  investigate whether crypto re-exports core hash types (if so, align on
+  `^2.x` and migrate crypto's call sites).
+
+- **BL-62 · open · Accepted dev-only minimatch 10.x vulns in typedoc subtree.**
+  Consolidating overrides (BL-60 fix) made the scoped `typedoc>minimatch:
+  ^10.2.5` effective, so typedoc 0.28.20 (the latest release, which requires
+  minimatch ^10.2.5) now resolves to `minimatch@10.2.6`. minimatch 10.x
+  carries 2 moderate advisories — GHSA-g3hv-75wg-m249 (DoS via globparts
+  amplification, patched >=11.0.1) and GHSA-c859-jr93-m5j4 (`minimatch.escape`
+  output mismatch, patched >=11.0.8). There is NO safe minimatch 10.x (both
+  patch only in 11.x), and minimatch 11.x breaks typedoc 0.28.20 (`matchOne`
+  removed). Accepted (2026-12-08): the path is `.>typedoc>minimatch` —
+  dev-only (typedoc runs `build-docs` over the repo's own sources, no
+  untrusted glob input); `pnpm audit --prod` is clean and the CI gate
+  `--prod --audit-level high` passes. Re-evaluate when typedoc ships a
+  release that supports minimatch 11.x (or migrate off typedoc).
+
 ## P3 — Protocol Extensions (0.8+)
 
 - **BL-40 · open · Dedicated token-vault derivation path (potential
@@ -636,10 +675,10 @@ quotes in this entry are intentional).
 
 | Layer | Package | Status |
 |---|---|---|
-| 0 — primitives | `@me2em/core` | ✅ rc (1.0.0-rc.1) — published as npm `latest` (DR-6) |
+| 0 — primitives | `@me2em/core` | ✅ rc (1.0.0-rc.11) — published as npm `latest` (DR-6) |
 | 1 — react bindings | `@me2em/react` | ✅ alpha (0.1.0-alpha.2) |
 | 2 — protocol mechanisms | `@me2em/crypto` | ✅ rc (1.0.0-rc.1) — published as npm `latest` |
-| 2 — protocol mechanisms | `@me2em/pact` | ✅ rc (1.0.0-rc.4) — BL-58: incremental verification (Б2 closed), golden vectors, rosterDigest |
+| 2 — protocol mechanisms | `@me2em/pact` | ✅ rc (1.0.0-rc.5) — BL-58: incremental verification (Б2 closed), golden vectors, rosterDigest |
 | 3 — verticals | `@me2em/messenger` | planned (BL-29, pilot: BeSafeChat) |
 | 3 — verticals | `@me2em/iot` | deferred (BL-30) |
 
